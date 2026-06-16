@@ -26,7 +26,7 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _errorMessage;
 
   // لون الهوية
-  final Color _neonColor = const Color(0xFFCCFF00);
+  final Color _neonColor = const Color(0xFF00E5FF);
 
   String _phoneToEmail(String phone) {
     String cleaned = phone.replaceAll(RegExp(r'\D'), '');

@@ -591,7 +591,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              const Icon(Icons.star_rate, color: Color(0xFFCCFF00), size: 50),
+              const Icon(Icons.star_rate, color: Color(0xFF00E5FF), size: 50),
               const SizedBox(height: 16),
               Text(
                 'قيم تجربتك مع ${_currentDriver?['full_name'] ?? 'الكابتن'}',
@@ -609,7 +609,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                     },
                     icon: Icon(
                       index < _driverRating ? Icons.star : Icons.star_border,
-                      color: const Color(0xFFCCFF00),
+                      color: const Color(0xFF00E5FF),
                       size: 40,
                     ),
                   );
