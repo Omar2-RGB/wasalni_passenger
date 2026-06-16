@@ -1,5 +1,5 @@
-name: wasalni_driver
-description: "A new Flutter project."
+name: wasalni_passenger
+description: "تطبيق وصلني - الراكب والسائق"
 publish_to: 'none'
 
 version: 1.0.0+1
@@ -11,30 +11,48 @@ dependencies:
   flutter:
     sdk: flutter
 
-  # الأساسيات
+  # UI
   cupertino_icons: ^1.0.8
+  flutter_animate: ^4.5.2
+  animate_do: ^5.1.0
+
+  # Storage & state
   shared_preferences: ^2.5.5
-  
-  # Backend
+  image_picker: ^1.2.2
+
+  # Supabase
   supabase_flutter: ^2.14.1
   http: ^1.2.0
-  # الخرائط والمواقع
-  google_maps_flutter: ^2.17.1
-  flutter_polyline_points: ^2.0.0
-  geolocator: ^14.0.2
-  googleapis_auth: ^1.6.0
-  # أدوات إضافية
-  animate_do: ^5.1.0
-  image_picker: ^1.2.2
-  url_launcher: ^6.2.0
+
+  # Geolocation & Maps
+  geolocator: ^14.0.3
+  flutter_map: ^8.3.0
+  latlong2: ^0.9.1
+  google_maps_flutter: ^2.17.1        # اختياري إذا أردت الخرائط من Google
+  flutter_polyline_points: ^2.0.0     # اختياري للمسارات
+
+  # Firebase (للإشعارات)
   firebase_core: ^4.10.0
   firebase_messaging: ^16.3.0
-firebase_core: ^2.32.0
-firebase_messaging: ^14.9.3
+
+  # Utilities
+  url_launcher: ^6.2.0
+  intl: ^0.18.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.13.1
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/images/logo.png
+
+flutter_icons:
+  android: true
+  ios: true
+  image_path: "assets/images/logo.png"
+  adaptive_icon_background: "#050914"
+  adaptive_icon_foreground: "assets/images/logo.png"
