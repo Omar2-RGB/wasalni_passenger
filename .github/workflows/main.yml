@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on:
@@ -9,7 +8,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
       
       - uses: subosito/flutter-action@v2
         with:
@@ -18,7 +17,8 @@ jobs:
       - run: flutter pub get
       - run: flutter build apk --release
       
-      - uses: actions/upload-artifact@v3
+      # تم تحديث الـ action إلى v4 هنا
+      - uses: actions/upload-artifact@v4
         with:
           name: release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
