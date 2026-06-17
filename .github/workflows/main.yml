@@ -15,9 +15,13 @@ jobs:
           channel: 'stable'
           
       - run: flutter pub get
+      
+      # 🔥 الخطوة السحرية: إنشاء ملف .env وهمي لكي يمر البناء
+      - name: Create .env file
+        run: echo "API_KEY=dummy_key" > .env
+        
       - run: flutter build apk --release
       
-      # تم تحديث الـ action إلى v4 هنا
       - uses: actions/upload-artifact@v4
         with:
           name: release-apk
