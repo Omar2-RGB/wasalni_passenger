@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-
+import 'family_wallet_screen.dart';
 import 'auth_screen.dart';
 import 'wallet_screen.dart';
 import 'admin_recharge_requests_screen.dart';
+import 'admin_ads_manager_screen.dart'; // ✅ استيراد صفحة إدارة الإعلانات
 import 'about_screen.dart';
 import 'rides_history_screen.dart';
+import 'assistant_bot_screen.dart';
 
 class AppDrawer extends StatefulWidget {
   const AppDrawer({super.key});
@@ -18,7 +20,6 @@ class AppDrawer extends StatefulWidget {
 }
 
 class _AppDrawerState extends State<AppDrawer> {
-  // ✅ اللون الأساسي الجديد (أزرق سماوي)
   final Color _primaryColor = const Color(0xFF00E5FF);
   String _userName = 'جاري التحميل...';
   String _userPhone = '';
@@ -203,6 +204,16 @@ class _AppDrawerState extends State<AppDrawer> {
                   delay: 50,
                 ),
                 _buildDrawerItem(
+                  icon: Icons.family_restroom,
+                  title: 'المحفظة العائلية',
+                  iconColor: Colors.tealAccent,
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const FamilyWalletScreen()));
+                  },
+                  delay: 75,
+                ),
+                _buildDrawerItem(
                   icon: Icons.history,
                   title: 'الرحلات السابقة',
                   onTap: () {
@@ -228,19 +239,40 @@ class _AppDrawerState extends State<AppDrawer> {
                   },
                   delay: 175,
                 ),
+                _buildDrawerItem(
+                  icon: Icons.smart_toy,
+                  title: 'البوت المساعد',
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const AssistantBotScreen()));
+                  },
+                  delay: 200,
+                ),
                 
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 24, vertical: 10),
                   child: Divider(color: Colors.white10),
                 ),
 
-                // زر لوحة الإدارة محمي بكلمة سر
+                // زر لوحة طلبات الشحن
                 _buildDrawerItem(
                   icon: Icons.admin_panel_settings,
                   title: 'لوحة الإدارة (للمدير)',
                   iconColor: Colors.redAccent, 
                   onTap: () => _showAdminPasswordDialog(context),
-                  delay: 200,
+                  delay: 225,
+                ),
+                
+                // ✅ زر إدارة الإعلانات الجديد
+                _buildDrawerItem(
+                  icon: Icons.campaign,
+                  title: 'إدارة الإعلانات',
+                  iconColor: Colors.orangeAccent, 
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminAdsManagerScreen()));
+                  },
+                  delay: 250,
                 ),
               ],
             ),

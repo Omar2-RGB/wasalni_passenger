@@ -12,6 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+// 🔥 مكتبة تشغيل الصوت
+import 'package:just_audio/just_audio.dart'; 
+
 import 'driver_ride_details_screen.dart';
 import 'driver_drawer.dart';
 
@@ -35,26 +38,75 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   RealtimeChannel? _ridesChannel;
   StreamSubscription<Position>? _locationSubscription;
 
-  // ✅ اللون الأساسي الجديد (أزرق سماوي)
   final Color _primaryColor = const Color(0xFF00E5FF);
 
-  // المسار
   List<LatLng> _routeToPassenger = [];
   bool _isLoadingRoute = false;
   String? _activeRideId;
   LatLng? _passengerPickupLocation;
   Map<String, dynamic>? _activeRideData;
+  
+  String _driverVehicleClass = 'standard';
+
+  // 🔥 مشغل الصوت
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _currentlyPlayingUrl;
 
   @override
   void initState() {
     super.initState();
-    _getCurrentLocation();
-    _loadOnlineStatus();
+    _initDriverData();
+    
+    // استماع لانتهاء المقطع الصوتي لإعادة الأيقونة لـ Play
+    _audioPlayer.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed) {
+        setState(() {
+          _currentlyPlayingUrl = null;
+        });
+        _audioPlayer.stop();
+      }
+    });
+  }
+
+  Future<void> _initDriverData() async {
+    await _getCurrentLocation();
+    await _loadDriverProfile();
+    await _loadOnlineStatus();
     _setupRealtimeListener();
     _startLocationUpdates();
   }
 
-  // ============== روابط الأزرار السفلية ==============
+  Future<void> _loadDriverProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+    final driverId = prefs.getString('user_id');
+    if (driverId == null) return;
+    try {
+      final supabase = Supabase.instance.client;
+      final data = await supabase
+          .from('drivers')
+          .select('vehicle_class')
+          .eq('id', driverId)
+          .maybeSingle();
+      if (data != null && data['vehicle_class'] != null) {
+        setState(() {
+          _driverVehicleClass = data['vehicle_class'];
+        });
+      }
+    } catch (e) {
+      debugPrint("خطأ في جلب بيانات السائق: $e");
+    }
+  }
+
+  Map<String, dynamic> _getClassDetails(String? classType) {
+    switch (classType) {
+      case 'vip': return {'name': 'طلب VIP', 'icon': Icons.star, 'color': Colors.purpleAccent};
+      case 'family': return {'name': 'طلب عائلي', 'icon': Icons.family_restroom, 'color': Colors.tealAccent};
+      case 'motorcycle': return {'name': 'طلب توصيل/دباب', 'icon': Icons.two_wheeler, 'color': Colors.orangeAccent};
+      case 'standard':
+      default: return {'name': 'تكسي عادي', 'icon': Icons.local_taxi, 'color': _primaryColor};
+    }
+  }
+
   Future<void> _launchWhatsApp() async {
     final Uri whatsappUrl = Uri.parse("whatsapp://send?phone=+963995339401");
     final Uri webUrl = Uri.parse("https://wa.me/963995339401");
@@ -80,7 +132,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('صفحة الإعدادات ستفتح هنا ⚙️'), backgroundColor: Colors.blue));
   }
 
-  // ============== توابع السائق والخريطة ==============
   Future<void> _loadOnlineStatus() async {
     final prefs = await SharedPreferences.getInstance();
     final driverId = prefs.getString('user_id');
@@ -228,14 +279,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   }
 
   Future<void> _fetchPendingRides() async {
-    final supabase = Supabase.instance.client;
-    final res = await supabase
-        .from('rides')
-        .select('*, passenger:passenger_id(full_name, phone_number)')
-        .eq('status', 'pending')
-        .order('created_at', ascending: false);
-    if (mounted) {
-      setState(() => _pendingRides = List<Map<String, dynamic>>.from(res));
+    try {
+      final supabase = Supabase.instance.client;
+      final res = await supabase
+          .from('rides')
+          .select('*, passenger:passenger_id(full_name, phone_number)')
+          .eq('status', 'pending')
+          .eq('requested_class', _driverVehicleClass)
+          .order('created_at', ascending: false);
+      if (mounted) {
+        setState(() => _pendingRides = List<Map<String, dynamic>>.from(res));
+      }
+    } catch (e) {
+      debugPrint("خطأ في جلب الطلبات: $e");
     }
   }
 
@@ -330,131 +386,231 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
   }
 
+  // 🔥 دالة لتشغيل أو إيقاف الصوت
+  Future<void> _toggleAudio(String url) async {
+    if (_currentlyPlayingUrl == url && _audioPlayer.playing) {
+      await _audioPlayer.pause();
+      setState(() => _currentlyPlayingUrl = null);
+    } else {
+      try {
+        await _audioPlayer.setUrl(url);
+        await _audioPlayer.play();
+        setState(() => _currentlyPlayingUrl = url);
+      } catch (e) {
+        debugPrint("خطأ في تشغيل الصوت: $e");
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تشغيل المقطع الصوتي')));
+      }
+    }
+  }
+
   void _showPendingRidesSheet() {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => Container(
-        height: MediaQuery.of(context).size.height * 0.7,
-        padding: const EdgeInsets.only(top: 20, left: 16, right: 16),
-        decoration: const BoxDecoration(
-          color: Color(0xff090D1A),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-        ),
-        child: Column(
-          children: [
-            Container(width: 50, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10))),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.radar, color: _primaryColor, size: 24),
-                const SizedBox(width: 8),
-                const Text('الطلبات المتاحة حالياً', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Expanded(
-              child: _pendingRides.isEmpty
-                  ? Center(child: Text("لا يوجد طلبات حالياً، ابقَ متصلاً...", style: TextStyle(color: Colors.white.withValues(alpha: 0.5))))
-                  : ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: _pendingRides.length,
-                      itemBuilder: (_, i) {
-                        final ride = _pendingRides[i];
-                        final passenger = ride['passenger'] as Map?;
-                        final name = passenger?['full_name'] ?? 'راكب';
-                        final phone = passenger?['phone_number'] ?? 'غير متوفر';
-                        final pickup = ride['pickup_location'] ?? 'غير محدد';
-                        final dropoff = ride['dropoff_location'] ?? 'غير محدد';
-                        final paymentMethod = ride['payment_method'] == 'wallet' ? 'شام كاش' : 'دفع كاش';
-                        
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 16),
-                          decoration: BoxDecoration(
-                            color: const Color(0xff1E293B),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-                            boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 10)],
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(12),
-                                      decoration: BoxDecoration(color: _primaryColor.withValues(alpha: 0.15), shape: BoxShape.circle),
-                                      child: Icon(Icons.person, color: _primaryColor, size: 24),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setStateSheet) => Container(
+          height: MediaQuery.of(context).size.height * 0.7,
+          padding: const EdgeInsets.only(top: 20, left: 16, right: 16),
+          decoration: const BoxDecoration(
+            color: Color(0xff090D1A),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+          ),
+          child: Column(
+            children: [
+              Container(width: 50, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10))),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.radar, color: _primaryColor, size: 24),
+                  const SizedBox(width: 8),
+                  const Text('الطلبات المتاحة حالياً', style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Expanded(
+                child: _pendingRides.isEmpty
+                    ? Center(child: Text("لا يوجد طلبات حالياً، ابقَ متصلاً...", style: TextStyle(color: Colors.white.withValues(alpha: 0.5))))
+                    : ListView.builder(
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: _pendingRides.length,
+                        itemBuilder: (_, i) {
+                          final ride = _pendingRides[i];
+                          final passenger = ride['passenger'] as Map?;
+                          final name = passenger?['full_name'] ?? 'راكب';
+                          final phone = passenger?['phone_number'] ?? 'غير متوفر';
+                          final pickup = ride['pickup_location'] ?? 'غير محدد';
+                          final dropoff = ride['dropoff_location'] ?? 'غير محدد';
+                          final paymentMethod = ride['payment_method'] == 'wallet' ? 'شام كاش' : 'دفع كاش';
+                          
+                          final notes = ride['notes']?.toString().trim() ?? '';
+                          final voiceUrl = ride['voice_note_url']?.toString(); // 👈 استخراج رابط الصوت
+                          final classDetails = _getClassDetails(ride['requested_class']);
+                          
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 16),
+                            decoration: BoxDecoration(
+                              color: const Color(0xff1E293B),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+                              boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 10)],
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(color: _primaryColor.withValues(alpha: 0.15), shape: BoxShape.circle),
+                                        child: Icon(Icons.person, color: _primaryColor, size: 24),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+                                            const SizedBox(height: 4),
+                                            Row(
+                                              children: [
+                                                const Icon(Icons.phone, color: Colors.white54, size: 14),
+                                                const SizedBox(width: 4),
+                                                Text(phone, style: const TextStyle(color: Colors.white54, fontSize: 13, letterSpacing: 1)),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
+                                        child: Text(paymentMethod, style: TextStyle(color: ride['payment_method'] == 'wallet' ? Colors.greenAccent : Colors.orangeAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                                      ),
+                                    ],
+                                  ),
+                                  const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(color: Colors.white10, height: 1)),
+                                  
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.my_location, color: Colors.white54, size: 18),
+                                      const SizedBox(width: 8),
+                                      Expanded(child: Text("من: $pickup", style: const TextStyle(color: Colors.white, fontSize: 13))),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.flag, color: Colors.redAccent, size: 18),
+                                      const SizedBox(width: 8),
+                                      Expanded(child: Text("إلى: $dropoff", style: const TextStyle(color: Colors.white, fontSize: 13))),
+                                    ],
+                                  ),
+
+                                  const SizedBox(height: 12),
+                                  
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: classDetails['color'].withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: classDetails['color'].withValues(alpha: 0.5)),
                                     ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(classDetails['icon'], color: classDetails['color'], size: 14),
+                                        const SizedBox(width: 6),
+                                        Text(classDetails['name'], style: TextStyle(color: classDetails['color'], fontSize: 11, fontWeight: FontWeight.bold)),
+                                      ],
+                                    ),
+                                  ),
+
+                                  // 🔥 عرض مشغل الصوت إذا وجد تسجيل
+                                  if (voiceUrl != null && voiceUrl.isNotEmpty)
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 12),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: Colors.greenAccent.withValues(alpha: 0.1),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: Colors.greenAccent.withValues(alpha: 0.5)),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          GestureDetector(
+                                            onTap: () {
+                                              _toggleAudio(voiceUrl);
+                                              setStateSheet((){}); // تحديث واجهة الـ BottomSheet
+                                            },
+                                            child: CircleAvatar(
+                                              backgroundColor: Colors.greenAccent,
+                                              radius: 18,
+                                              child: Icon(
+                                                _currentlyPlayingUrl == voiceUrl ? Icons.pause : Icons.play_arrow,
+                                                color: Colors.black,
+                                                size: 24,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          const Text("يوجد تسجيل صوتي للطلب 🎧", style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                                        ],
+                                      ),
+                                    ),
+
+                                  // عرض الملاحظات النصية
+                                  if (notes.isNotEmpty)
+                                    Container(
+                                      margin: const EdgeInsets.only(top: 12),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: Colors.amber.withValues(alpha: 0.1),
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: Colors.amber.withValues(alpha: 0.5)),
+                                      ),
+                                      child: Row(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                          Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
-                                          const SizedBox(height: 4),
-                                          Row(
-                                            children: [
-                                              const Icon(Icons.phone, color: Colors.white54, size: 14),
-                                              const SizedBox(width: 4),
-                                              Text(phone, style: const TextStyle(color: Colors.white54, fontSize: 13, letterSpacing: 1)),
-                                            ],
+                                          const Icon(Icons.info_outline, color: Colors.amber, size: 18),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              "ملاحظة الراكب:\n$notes",
+                                              style: const TextStyle(color: Colors.amber, fontSize: 13, fontWeight: FontWeight.bold),
+                                            ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-                                      child: Text(paymentMethod, style: TextStyle(color: ride['payment_method'] == 'wallet' ? Colors.greenAccent : Colors.orangeAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                                  
+                                  const SizedBox(height: 16),
+                                  
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: ElevatedButton(
+                                      onPressed: () => _acceptRide(ride),
+                                      style: ElevatedButton.styleFrom(backgroundColor: _primaryColor, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                                      child: const Text('تقديم عرض سعر', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
                                     ),
-                                  ],
-                                ),
-                                const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(color: Colors.white10, height: 1)),
-                                
-                                Row(
-                                  children: [
-                                    const Icon(Icons.my_location, color: Colors.white54, size: 18),
-                                    const SizedBox(width: 8),
-                                    Expanded(child: Text("من: $pickup", style: const TextStyle(color: Colors.white, fontSize: 13))),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    const Icon(Icons.flag, color: Colors.redAccent, size: 18),
-                                    const SizedBox(width: 8),
-                                    Expanded(child: Text("إلى: $dropoff", style: const TextStyle(color: Colors.white, fontSize: 13))),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-                                
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton(
-                                    onPressed: () => _acceptRide(ride),
-                                    style: ElevatedButton.styleFrom(backgroundColor: _primaryColor, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                                    child: const Text('تقديم عرض سعر', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                        ).animate().fade().slideY(begin: 0.1, delay: Duration(milliseconds: 100 * i));
-                      },
-                    ),
-            ),
-          ],
+                          ).animate().fade().slideY(begin: 0.1, delay: Duration(milliseconds: 100 * i));
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  // ============== الواجهة المرئية الأساسية ==============
   Widget _buildGlassContainer({required Widget child, double radius = 24, EdgeInsets? padding}) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -463,9 +619,9 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         child: Container(
           padding: padding ?? const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xff090D1A).withValues(alpha: 0.75), // ✅ withValues
+            color: const Color(0xff090D1A).withValues(alpha: 0.75),
             borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.05)), // ✅ withValues
+            border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
           ),
           child: child,
         ),
@@ -717,6 +873,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   void dispose() {
     _ridesChannel?.unsubscribe();
     _locationSubscription?.cancel();
+    _audioPlayer.dispose(); // 🔥 إغلاق مشغل الصوت لتفريغ الذاكرة
     super.dispose();
   }
 }

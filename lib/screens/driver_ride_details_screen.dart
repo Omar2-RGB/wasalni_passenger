@@ -1,5 +1,5 @@
 // lib/screens/driver_ride_details_screen.dart
-// نسخة محسّنة مع إصلاح الألوان وأخطاء الأنواع
+// نسخة محسّنة لدعم (الملاحظات، التسجيل الصوتي، وخرائط جوجل)
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui';
@@ -10,6 +10,9 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart'; // 👈 لفتح خرائط جوجل
+import 'package:just_audio/just_audio.dart'; // 👈 لتشغيل التسجيل الصوتي
+
 import 'chat_screen.dart';
 
 class DriverRideDetailsScreen extends StatefulWidget {
@@ -33,7 +36,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
   List<LatLng> _routePoints = [];
   bool _isLoadingRoute = true;
 
-  // ✅ اللون الأساسي الجديد (أزرق سماوي)
+  // ✅ اللون الأساسي (أزرق سماوي)
   final Color _primaryColor = const Color(0xFF00E5FF);
   
   String? _passengerId;
@@ -46,6 +49,12 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
   String _paymentMethod = 'cash';
   String _transactionId = '';
   String _status = '';
+  
+  // 🔥 متغيرات الملاحظات والصوت
+  String _notes = '';
+  String? _voiceNoteUrl;
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  bool _isPlayingAudio = false;
 
   @override
   void initState() {
@@ -55,6 +64,17 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
     _fetchPassengerData();
     _listenToRideUpdates();
     _loadLocationsAndRoute();
+
+    // استماع لانتهاء المقطع الصوتي
+    _audioPlayer.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed) {
+        if (mounted) {
+          setState(() => _isPlayingAudio = false);
+          _audioPlayer.stop();
+          _audioPlayer.seek(Duration.zero);
+        }
+      }
+    });
   }
 
   void _extractData() {
@@ -64,6 +84,10 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
     _paymentMethod = _ride['payment_method'] ?? 'cash';
     _transactionId = _ride['transaction_id'] ?? '';
     _status = _ride['status'] ?? '';
+    
+    // 🔥 استخراج الملاحظات والصوت
+    _notes = _ride['notes']?.toString().trim() ?? '';
+    _voiceNoteUrl = _ride['voice_note_url']?.toString();
 
     final passenger = _ride['passenger'] as Map?;
     if (passenger != null) {
@@ -77,25 +101,68 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
     }
   }
 
+  // 🔥 دالة تشغيل/إيقاف الصوت
+  Future<void> _toggleAudio() async {
+    if (_voiceNoteUrl == null) return;
+    try {
+      if (_isPlayingAudio) {
+        await _audioPlayer.pause();
+        setState(() => _isPlayingAudio = false);
+      } else {
+        if (_audioPlayer.processingState == ProcessingState.idle || 
+            _audioPlayer.processingState == ProcessingState.completed) {
+          await _audioPlayer.setUrl(_voiceNoteUrl!);
+        }
+        await _audioPlayer.play();
+        setState(() => _isPlayingAudio = true);
+      }
+    } catch (e) {
+      debugPrint("خطأ في الصوت: $e");
+    }
+  }
+
+  // 🔥 دالة فتح خرائط جوجل للتوجه للراكب
+  Future<void> _openGoogleMaps() async {
+    // إذا الرحلة مقبولة لسه ما بدأت، بنوجهه لنقطة الانطلاق (أو الاستلام).
+    // وإذا بدأت، بنوجهه لنقطة الوصول (التسليم).
+    LatLng? targetPoint = (_status == 'accepted' && _pickupPoint != null && _pickupPoint!.latitude != 0) 
+        ? _pickupPoint 
+        : _dropoffPoint;
+
+    if (targetPoint == null || (targetPoint.latitude == 0 && targetPoint.longitude == 0)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('عذراً، إحداثيات الموقع غير متوفرة لفتح الخرائط 🗺️'), backgroundColor: Colors.orange),
+      );
+      return;
+    }
+
+    final url = 'https://www.google.com/maps/dir/?api=1&destination=${targetPoint.latitude},${targetPoint.longitude}';
+    final uri = Uri.parse(url);
+
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر فتح تطبيق خرائط جوجل'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
   Future<void> _fetchPassengerData() async {
     final passengerId = _passengerId;
     if (passengerId != null) {
       if (_passengerName == 'راكب' || _passengerName == '') {
         try {
           final supabase = Supabase.instance.client;
-          final profile = await supabase
-              .from('profiles')
-              .select('full_name, phone_number')
-              .eq('id', passengerId)
-              .maybeSingle();
-          if (profile != null) {
+          final profile = await supabase.from('profiles').select('full_name, phone_number').eq('id', passengerId).maybeSingle();
+          if (profile != null && mounted) {
             setState(() {
               _passengerName = profile['full_name'] ?? 'راكب';
               _passengerPhone = profile['phone_number'] ?? 'غير متوفر';
             });
           }
         } catch (e) {
-          debugPrint('خطأ في جلب بيانات الراكب: $e');
+          debugPrint('خطأ: $e');
         }
       }
       return;
@@ -103,24 +170,19 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
 
     try {
       final supabase = Supabase.instance.client;
-      final ride = await supabase
-          .from('rides')
-          .select('passenger_id, passenger:passenger_id(full_name, phone_number)')
-          .eq('id', widget.rideId)
-          .maybeSingle();
-      if (ride != null) {
+      final ride = await supabase.from('rides').select('passenger_id, passenger:passenger_id(full_name, phone_number)').eq('id', widget.rideId).maybeSingle();
+      if (ride != null && mounted) {
         final passengerData = ride['passenger'] as Map?;
         if (passengerData != null) {
-          final id = ride['passenger_id'] as String?;
           setState(() {
-            _passengerId = id;
+            _passengerId = ride['passenger_id'] as String?;
             _passengerName = passengerData['full_name'] ?? 'راكب';
             _passengerPhone = passengerData['phone_number'] ?? 'غير متوفر';
           });
         }
       }
     } catch (e) {
-      debugPrint('خطأ في جلب بيانات الراكب من rides: $e');
+      debugPrint('خطأ: $e');
     }
   }
 
@@ -129,34 +191,21 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
     final driverId = prefs.getString('user_id');
     if (driverId != null) {
       final supabase = Supabase.instance.client;
-      final driverData = await supabase
-          .from('drivers')
-          .select('current_lat, current_lng')
-          .eq('id', driverId)
-          .maybeSingle();
-      if (driverData != null && driverData['current_lat'] != null && driverData['current_lng'] != null) {
-        if (mounted) {
-          setState(() {
-            _driverPosition = LatLng(
-              driverData['current_lat'].toDouble(),
-              driverData['current_lng'].toDouble(),
-            );
-          });
-        }
+      final driverData = await supabase.from('drivers').select('current_lat, current_lng').eq('id', driverId).maybeSingle();
+      if (driverData != null && driverData['current_lat'] != null && driverData['current_lng'] != null && mounted) {
+        setState(() {
+          _driverPosition = LatLng(driverData['current_lat'].toDouble(), driverData['current_lng'].toDouble());
+        });
       }
     }
 
     final pickupLat = (_ride['pickup_lat'] ?? 0.0).toDouble();
     final pickupLng = (_ride['pickup_lng'] ?? 0.0).toDouble();
-    if (pickupLat != 0.0 && pickupLng != 0.0) {
-      _pickupPoint = LatLng(pickupLat, pickupLng);
-    }
+    if (pickupLat != 0.0 && pickupLng != 0.0) _pickupPoint = LatLng(pickupLat, pickupLng);
 
     final dropoffLat = (_ride['dropoff_lat'] ?? 0.0).toDouble();
     final dropoffLng = (_ride['dropoff_lng'] ?? 0.0).toDouble();
-    if (dropoffLat != 0.0 && dropoffLng != 0.0) {
-      _dropoffPoint = LatLng(dropoffLat, dropoffLng);
-    }
+    if (dropoffLat != 0.0 && dropoffLng != 0.0) _dropoffPoint = LatLng(dropoffLat, dropoffLng);
 
     await _fetchFullRoute();
   }
@@ -190,27 +239,21 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
               double minLng = points.first.longitude;
               double maxLng = points.first.longitude;
               for (var p in points) {
-                minLat = min(minLat, p.latitude);
-                maxLat = max(maxLat, p.latitude);
-                minLng = min(minLng, p.longitude);
-                maxLng = max(maxLng, p.longitude);
+                minLat = min(minLat, p.latitude); maxLat = max(maxLat, p.latitude);
+                minLng = min(minLng, p.longitude); maxLng = max(maxLng, p.longitude);
               }
               if ((maxLat - minLat).abs() > 0.00001 && (maxLng - minLng).abs() > 0.00001) {
-                _mapController.fitCamera(
-                  CameraFit.bounds(
-                    bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
-                    padding: const EdgeInsets.all(60),
-                  ),
-                );
+                _mapController.fitCamera(CameraFit.bounds(
+                  bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
+                  padding: const EdgeInsets.all(60),
+                ));
               }
             }
           }
         }
-      } else {
-        debugPrint("OSRM error: ${response.statusCode}");
       }
     } catch (e) {
-      debugPrint("خطأ في جلب المسار: $e");
+      debugPrint("خطأ: $e");
     } finally {
       if (mounted) setState(() => _isLoadingRoute = false);
     }
@@ -248,9 +291,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
         if (mounted) Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red));
-      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red));
     } finally {
       if (mounted) setState(() => _isUpdating = false);
     }
@@ -259,9 +300,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
   void _openChat() {
     final passengerId = _passengerId;
     if (passengerId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا يمكن فتح الدردشة الآن'), backgroundColor: Colors.orange),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يمكن فتح الدردشة الآن'), backgroundColor: Colors.orange));
       return;
     }
     Navigator.push(
@@ -284,7 +323,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
         child: Container(
           padding: padding ?? const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: const Color(0xff090D1A).withValues(alpha: 0.7),
+            color: const Color(0xff090D1A).withValues(alpha: 0.8),
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -319,27 +358,14 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
           icon: const Icon(Icons.arrow_back_ios, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
-        actions: [
-          if (canChat)
-            IconButton(
-              icon: Icon(Icons.chat, color: _primaryColor),
-              onPressed: _openChat,
-            ),
-        ],
       ),
       body: Stack(
         children: [
           FlutterMap(
             mapController: _mapController,
-            options: MapOptions(
-              initialCenter: _pickupPoint ?? const LatLng(34.7304, 36.7136),
-              initialZoom: 13.5,
-            ),
+            options: MapOptions(initialCenter: _pickupPoint ?? const LatLng(34.7304, 36.7136), initialZoom: 13.5),
             children: [
-              TileLayer(
-                urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png',
-                subdomains: const ['a', 'b', 'c', 'd'],
-              ),
+              TileLayer(urlTemplate: 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png', subdomains: const ['a', 'b', 'c', 'd']),
               if (_driverPosition != null)
                 MarkerLayer(markers: [
                   Marker(point: _driverPosition!, width: 45, height: 45, child: Container(
@@ -356,12 +382,22 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
                   Marker(point: _dropoffPoint!, width: 40, height: 40, child: const Icon(Icons.flag, color: Colors.greenAccent, size: 35))
                 ]),
               if (_routePoints.isNotEmpty)
-                PolylineLayer(
-                  polylines: [Polyline(points: _routePoints, color: _primaryColor, strokeWidth: 5)],
-                ),
+                PolylineLayer(polylines: [Polyline(points: _routePoints, color: _primaryColor, strokeWidth: 5)]),
             ],
           ),
           if (_isLoadingRoute) Center(child: CircularProgressIndicator(color: _primaryColor)),
+
+          // زر خرائط جوجل العائم
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 70,
+            right: 20,
+            child: FloatingActionButton(
+              heroTag: "maps_btn",
+              backgroundColor: Colors.white,
+              onPressed: _openGoogleMaps,
+              child: Image.network('https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Google_Maps_icon_%282020%29.svg/512px-Google_Maps_icon_%282020%29.svg.png', width: 30, height: 30),
+            ).animate().scale(delay: 400.ms),
+          ),
 
           Positioned(
             bottom: 0, left: 0, right: 0,
@@ -396,33 +432,97 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
                           ),
                         ],
                       ),
-                      Row(
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          if (canChat)
-                            GestureDetector(
-                              onTap: _openChat,
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: _primaryColor.withValues(alpha: 0.1),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(Icons.chat, color: _primaryColor, size: 24),
-                              ),
-                            ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text('${price.toStringAsFixed(0)} ل.س', style: TextStyle(color: _primaryColor, fontSize: 20, fontWeight: FontWeight.bold)),
-                              const Text('السعر المتفق عليه', style: TextStyle(color: Colors.white38, fontSize: 11)),
-                            ],
-                          ),
+                          Text('${price.toStringAsFixed(0)} ل.س', style: TextStyle(color: _primaryColor, fontSize: 20, fontWeight: FontWeight.bold)),
+                          const Text('السعر المتفق عليه', style: TextStyle(color: Colors.white38, fontSize: 11)),
                         ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 20),
+
+                  // 🔥 أزرار الدردشة والملاحة
+                  Row(
+                    children: [
+                      if (canChat)
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _openChat,
+                            icon: const Icon(Icons.chat, color: Colors.white, size: 20),
+                            label: const Text('مراسلة الراكب', style: TextStyle(color: Colors.white)),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.blueAccent.withValues(alpha: 0.8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                          ),
+                        ),
+                      if (canChat) const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _openGoogleMaps,
+                          icon: const Icon(Icons.navigation, color: Colors.black, size: 20),
+                          label: const Text('فتح الخرائط', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _primaryColor,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ).animate().fade().slideY(delay: 100.ms),
+
+                  const SizedBox(height: 20),
+
+                  // 🔥 قسم عرض الملاحظات والصوت (إن وُجد)
+                  if (_notes.isNotEmpty || (_voiceNoteUrl != null && _voiceNoteUrl!.isNotEmpty))
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 20),
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_notes.isNotEmpty)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.info_outline, color: Colors.amber, size: 20),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    "طلبات الراكب:\n$_notes",
+                                    style: const TextStyle(color: Colors.amber, fontSize: 14, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (_notes.isNotEmpty && _voiceNoteUrl != null) const Divider(color: Colors.white12, height: 20),
+                          if (_voiceNoteUrl != null && _voiceNoteUrl!.isNotEmpty)
+                            Row(
+                              children: [
+                                GestureDetector(
+                                  onTap: _toggleAudio,
+                                  child: CircleAvatar(
+                                    backgroundColor: Colors.greenAccent,
+                                    radius: 20,
+                                    child: Icon(_isPlayingAudio ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 24),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                const Text("استمع للتسجيل الصوتي", style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ).animate().fade().scale(delay: 200.ms),
 
                   Container(
                     width: double.infinity,
@@ -453,9 +553,8 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
                         ),
                       ],
                     ),
-                  ).animate().fade().scale(delay: 200.ms),
-
-                  const SizedBox(height: 20),
+                  ),
+                  const SizedBox(height: 16),
 
                   Container(
                     padding: const EdgeInsets.all(16),
@@ -480,7 +579,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 30),
+                  const SizedBox(height: 24),
 
                   if (status == 'accepted')
                     SizedBox(
@@ -528,6 +627,7 @@ class _DriverRideDetailsScreenState extends State<DriverRideDetailsScreen> {
   @override
   void dispose() {
     _rideChannel?.unsubscribe();
+    _audioPlayer.dispose(); // 🔥 إغلاق المشغل لتفريغ الذاكرة
     super.dispose();
   }
 }

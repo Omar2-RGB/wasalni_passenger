@@ -1,6 +1,6 @@
 // lib/screens/wasalni_home_screen.dart
-// النسخة النهائية - تم إزالة جميع const الزائدة التي تسبب أخطاء invalid_constant
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -10,11 +10,16 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart'; 
 import 'dart:convert';
 import 'drawer.dart';
 import 'wallet_screen.dart';
 import 'chat_screen.dart';
 import '../services/cham_cash_service.dart';
+
+import 'package:record/record.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 class WasalniHomeScreen extends StatefulWidget {
   const WasalniHomeScreen({super.key});
@@ -29,8 +34,8 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   final TextEditingController _dropoffController = TextEditingController();
   final TextEditingController _transactionController = TextEditingController();
   final TextEditingController _ratingCommentController = TextEditingController();
+  final TextEditingController _notesController = TextEditingController();
 
-  // ✅ اللون الجديد
   final Color _primaryColor = const Color(0xFF00E5FF);
   LatLng _currentPosition = const LatLng(34.7304, 36.7136);
   bool _isLoadingLocation = true;
@@ -48,9 +53,11 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   int _sharedSeats = 1;
   double _walletBalance = 0.0;
   String _paymentMethod = 'wallet';
+  
+  String _selectedVehicleClass = 'standard'; 
+  bool _isDeliveryMode = false;
 
   bool _isDarkMode = true;
-
   List<dynamic> _searchResults = [];
 
   double? _proposedPrice;
@@ -60,7 +67,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
 
   int _driverRating = 0;
   bool _isRatingSubmitted = false;
-
+  
   String _currentPickup = '';
   String _currentDropoff = '';
   double _currentPrice = 0.0;
@@ -71,53 +78,178 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   String _estimatedTime = 'جاري الحساب...';
   double _distanceToDriver = 0.0;
 
+  final AudioRecorder _audioRecorder = AudioRecorder();
+  bool _isRecording = false;
+  String? _recordedFilePath;
+// 🔥 متغيرات المحفظة العائلية
+  bool _hasFamilySponsor = false;
+  String? _sponsorId;
+  double _familyWalletBalance = 0.0;
+  // 🔥 متغيرات الإعلانات
+  List<Map<String, dynamic>> _adsList = [];
+  late PageController _adsPageController;
+  Timer? _adsTimer;
+  int _currentAdIndex = 0;
+
   Color _getColorFromName(String colorName) {
     switch (colorName.toLowerCase()) {
-      case 'أحمر':
-      case 'احمر':
-        return Colors.red;
-      case 'أزرق':
-      case 'ازرق':
-        return Colors.blue;
-      case 'أخضر':
-      case 'اخضر':
-        return Colors.green;
-      case 'أسود':
-      case 'اسود':
-        return Colors.black;
-      case 'أبيض':
-      case 'ابيض':
-        return Colors.white;
-      case 'رمادي':
-        return Colors.grey;
-      case 'ذهبي':
-        return Colors.amber;
-      case 'فضي':
-        return Colors.grey.shade400;
-      case 'بني':
-        return Colors.brown;
-      case 'بيج':
-        return const Color(0xFFF5F5DC);
-      case 'أصفر':
-      case 'اصفر':
-        return Colors.yellow;
-      case 'برتقالي':
-        return Colors.orange;
-      case 'بنفسجي':
-        return Colors.purple;
-      case 'وردي':
-        return Colors.pink;
-      default:
-        return Colors.grey.shade600;
+      case 'أحمر': case 'احمر': return Colors.red;
+      case 'أزرق': case 'ازرق': return Colors.blue;
+      case 'أخضر': case 'اخضر': return Colors.green;
+      case 'أسود': case 'اسود': return Colors.black;
+      case 'أبيض': case 'ابيض': return Colors.white;
+      case 'رمادي': return Colors.grey;
+      case 'ذهبي': return Colors.amber;
+      case 'فضي': return Colors.grey.shade400;
+      case 'بني': return Colors.brown;
+      case 'بيج': return const Color(0xFFF5F5DC);
+      case 'أصفر': case 'اصفر': return Colors.yellow;
+      case 'برتقالي': return Colors.orange;
+      case 'بنفسجي': return Colors.purple;
+      case 'وردي': return Colors.pink;
+      default: return Colors.grey.shade600;
+    }
+  }
+
+ // 🔥 تحديث دالة فئة المركبة لتدعم مشاوير الدباب للركاب
+  Map<String, dynamic> _getClassDetails(String? classType) {
+    // نحدد إذا كانت الرحلة الحالية هي توصيل أغراض بناءً على حالة الواجهة أو نصوص الرحلة
+    bool isDelivery = _isDeliveryMode || _currentPickup.contains('📦');
+    
+    switch (classType) {
+      case 'vip': return {'name': 'VIP', 'icon': Icons.star, 'color': Colors.purpleAccent};
+      case 'family': return {'name': 'عائلي', 'icon': Icons.family_restroom, 'color': Colors.tealAccent};
+      case 'motorcycle': return {
+        'name': isDelivery ? 'توصيل أغراض' : 'مشوار ماتور', 
+        'icon': Icons.two_wheeler, 
+        'color': Colors.orangeAccent
+      };
+      case 'standard':
+      default: return {'name': 'تكسي', 'icon': Icons.local_taxi, 'color': _primaryColor};
     }
   }
 
   @override
   void initState() {
     super.initState();
+    _adsPageController = PageController(viewportFraction: 0.9); // تهيئة متحكم الإعلانات
     _loadWalletBalance();
     _initUserAndListeners();
     _startPolling();
+    _fetchAds(); // 🔥 جلب الإعلانات فور فتح التطبيق
+  }
+
+  // 🔥 دالة جلب الإعلانات من قاعدة البيانات
+  Future<void> _fetchAds() async {
+    try {
+      final supabase = Supabase.instance.client;
+      final response = await supabase
+          .from('ads')
+          .select()
+          .eq('is_active', true)
+          .order('priority', ascending: false);
+
+      if (mounted && response.isNotEmpty) {
+        setState(() {
+          _adsList = List<Map<String, dynamic>>.from(response);
+        });
+        _startAdsTimer();
+      }
+    } catch (e) {
+      debugPrint("خطأ في جلب الإعلانات: $e");
+    }
+  }
+// 🔥 دالة التحقق من وجود ممول عائلي للراكب
+  Future<void> _checkFamilySponsor() async {
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getString('user_id');
+    if (userId == null) return;
+
+    try {
+      final supabase = Supabase.instance.client;
+      final response = await supabase
+          .from('family_links')
+          .select('sponsor_id, sponsor:profiles!family_links_sponsor_id_fkey(balance)')
+          .eq('member_id', userId)
+          .eq('status', 'active')
+          .maybeSingle();
+
+      if (response != null && mounted) {
+        setState(() {
+          _hasFamilySponsor = true;
+          _sponsorId = response['sponsor_id'];
+          // جلب رصيد الممول
+          _familyWalletBalance = (response['sponsor']['balance'] ?? 0).toDouble();
+        });
+      }
+    } catch (e) {
+      debugPrint("خطأ في التحقق من العائلة: $e");
+    }
+  }
+  // 🔥 مؤقت تقليب الإعلانات التلقائي
+  void _startAdsTimer() {
+    _adsTimer?.cancel();
+    if (_adsList.length > 1) {
+      _adsTimer = Timer.periodic(const Duration(seconds: 4), (timer) {
+        if (_adsPageController.hasClients) {
+          int nextIndex = (_currentAdIndex + 1) % _adsList.length;
+          _adsPageController.animateToPage(
+            nextIndex,
+            duration: const Duration(milliseconds: 600),
+            curve: Curves.easeInOutQuart,
+          );
+        }
+      });
+    }
+  }
+
+  Future<void> _startRecording(StateSetter setStateBottomSheet) async {
+    try {
+      final status = await Permission.microphone.request();
+      if (status.isGranted) {
+        final dir = await getTemporaryDirectory();
+        final path = '${dir.path}/voice_note_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        await _audioRecorder.start(const RecordConfig(), path: path);
+        setStateBottomSheet(() => _isRecording = true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('الرجاء إعطاء صلاحية المايكروفون للتسجيل 🎙️'), backgroundColor: Colors.orange)
+        );
+      }
+    } catch (e) {
+      debugPrint("خطأ في بدء التسجيل: $e");
+    }
+  }
+
+  Future<void> _stopRecording(StateSetter setStateBottomSheet) async {
+    try {
+      if (await _audioRecorder.isRecording()) {
+        final path = await _audioRecorder.stop();
+        setStateBottomSheet(() {
+          _isRecording = false;
+          _recordedFilePath = path;
+        });
+      }
+    } catch (e) {
+      debugPrint("خطأ في إيقاف التسجيل: $e");
+      setStateBottomSheet(() => _isRecording = false);
+    }
+  }
+
+  Future<String?> _uploadVoiceNote(String userId) async {
+    if (_recordedFilePath == null) return null;
+    try {
+      final file = File(_recordedFilePath!);
+      final fileName = _recordedFilePath!.split('/').last;
+      final path = '$userId/$fileName';
+      
+      final supabase = Supabase.instance.client;
+      await supabase.storage.from('voice_notes').upload(path, file);
+      return supabase.storage.from('voice_notes').getPublicUrl(path);
+    } catch (e) {
+      debugPrint("خطأ في رفع الصوت: $e");
+      return null;
+    }
   }
 
   void _startPolling() {
@@ -168,7 +300,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
           if (response['driver_id'] != null) {
             final driverData = await supabase
                 .from('drivers')
-                .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating')
+                .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating, vehicle_class')
                 .eq('id', response['driver_id'])
                 .maybeSingle();
             if (mounted) {
@@ -253,7 +385,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                 if (driverId != null) {
                   final driverData = await supabase
                       .from('drivers')
-                      .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating')
+                      .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating, vehicle_class')
                       .eq('id', driverId)
                       .maybeSingle();
                   if (mounted) {
@@ -383,6 +515,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     await _getCurrentLocation();
     await _fetchNearbyDrivers();
     await _checkActiveRide();
+    await _checkFamilySponsor(); // 👈 ضفناها هنا
     _setupRideListener();
   }
 
@@ -429,7 +562,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     final supabase = Supabase.instance.client;
     final response = await supabase
         .from('rides')
-        .select('*, driver:drivers(id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating)')
+        .select('*, driver:drivers(id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating, vehicle_class)')
         .eq('passenger_id', userId)
         .inFilter('status', ['pending', 'accepted', 'started', 'scheduled', 'price_proposed', 'completed'])
         .maybeSingle();
@@ -475,7 +608,16 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء تسجيل الدخول أولاً")));
       return;
     }
+    
+    setState(() => _isProcessingPayment = true);
+    
     try {
+      String? voiceNoteUrl;
+      
+      if (_recordedFilePath != null) {
+        voiceNoteUrl = await _uploadVoiceNote(userId);
+      }
+
       final supabase = Supabase.instance.client;
       Map<String, dynamic> rideData = {
         'passenger_id': userId,
@@ -490,6 +632,9 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
         'is_shared': _isShared,
         'shared_seats': _sharedSeats,
         'payment_method': _paymentMethod,
+        'requested_class': _selectedVehicleClass,
+        'notes': _notesController.text.trim(),
+        'voice_note_url': voiceNoteUrl, 
       };
 
       final response = await supabase.from('rides').insert(rideData).select().single();
@@ -497,15 +642,18 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       if (mounted) {
         setState(() {
           _currentRideId = response['id'].toString();
+          _recordedFilePath = null; 
         });
         ScaffoldMessenger.of(context).showSnackBar(
-           SnackBar(content: Text('تم إرسال طلب الرحلة، بانتظار عرض السعر من السائق'), backgroundColor: _primaryColor),
+           SnackBar(content: Text('تم إرسال طلب لسيارة ($_selectedVehicleClass)، بانتظار عرض السعر'), backgroundColor: _primaryColor),
         );
         _startPolling();
       }
     } catch (e) {
       debugPrint("خطأ في طلب الرحلة: $e");
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("حدث خطأ: $e"), backgroundColor: Colors.red));
+    } finally {
+      if (mounted) setState(() => _isProcessingPayment = false);
     }
   }
 
@@ -530,6 +678,51 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red));
+    }
+  }
+
+  Future<void> _cancelActiveRide() async {
+    if (_currentRideId == null) return;
+    
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xff0F172A),
+        title: const Text('إلغاء الطلب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        content: const Text('هل أنت متأكد أنك تريد إلغاء الرحلة؟', style: TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع', style: TextStyle(color: Colors.white54))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، أوقف الطلب', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      try {
+        await Supabase.instance.client.from('rides').update({
+          'status': 'cancelled',
+          'cancelled_by': 'passenger',
+        }).eq('id', _currentRideId!);
+        
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إلغاء الرحلة بنجاح'), backgroundColor: Colors.orange));
+        }
+      } catch (e) {
+        debugPrint("خطأ في إلغاء الرحلة: $e");
+      }
+    }
+  }
+
+  Future<void> _callDriver(String phoneNumber) async {
+    final Uri launchUri = Uri(scheme: 'tel', path: phoneNumber);
+    if (await canLaunchUrl(launchUri)) {
+      await launchUrl(launchUri);
+    } else {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح تطبيق الاتصال 📞', style: TextStyle(color: Colors.white)), backgroundColor: Colors.redAccent));
     }
   }
 
@@ -771,7 +964,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
 
       final driverData = await supabase
           .from('drivers')
-          .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating')
+          .select('id, full_name, phone_number, car_model, car_plate, car_color, car_image_url, rating, vehicle_class')
           .eq('id', driverId)
           .maybeSingle();
 
@@ -1028,6 +1221,76 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
 
   void _toggleMapMode() => setState(() => _isDarkMode = !_isDarkMode);
 
+  // 🔥 ودجت الإعلانات المدمج (Carousel)
+  Widget _buildAdsCarousel() {
+    // نخفي الإعلان لو مافي إعلانات، أو لو في رحلة شغالة حالياً، أو شاشة سعر مفتوحة
+    if (_adsList.isEmpty || _currentRideId != null || _isWaitingForDriverPrice) {
+      return const SizedBox.shrink();
+    }
+
+    return SizedBox(
+      height: 120, // ارتفاع الإعلان
+      child: PageView.builder(
+        controller: _adsPageController,
+        onPageChanged: (index) => setState(() => _currentAdIndex = index),
+        itemCount: _adsList.length,
+        itemBuilder: (context, index) {
+          final ad = _adsList[index];
+          return GestureDetector(
+            onTap: () async {
+              if (ad['target_url'] != null && ad['target_url'].toString().isNotEmpty) {
+                final Uri url = Uri.parse(ad['target_url']);
+                if (await canLaunchUrl(url)) await launchUrl(url);
+              }
+            },
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(color: Colors.black.withValues(alpha: 0.3), blurRadius: 10, offset: const Offset(0, 5))
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.network(
+                      ad['image_url'],
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(color: const Color(0xff1E293B)),
+                    ),
+                    Container(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Colors.black.withValues(alpha: 0.8), Colors.transparent],
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 12, left: 12, right: 12,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(ad['title'] ?? '', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16), maxLines: 1, overflow: TextOverflow.ellipsis),
+                          if (ad['description'] != null)
+                            Text(ad['description'], style: const TextStyle(color: Colors.white70, fontSize: 12), maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildInstantPriceProposalCard() {
     return _buildGlassContainer(
       padding: const EdgeInsets.all(20),
@@ -1072,21 +1335,29 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                   ),
-                  onPressed: _isProcessingPayment ? null : () async {
+             onPressed: _isProcessingPayment ? null : () async {
                     String txId = '';
-                    if (_paymentMethod == 'wallet') {
+                    
+                    // إذا كان الدفع عبر المحفظة الشخصية أو العائلية
+                    if (_paymentMethod == 'wallet' || _paymentMethod == 'family_wallet') {
                       txId = _transactionController.text.trim();
                       if (txId.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء إدخال رقم العملية أولاً")));
                         return;
                       }
 
-                      if (_walletBalance < _proposedPrice!) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك في المحفظة لا يكفي، يرجى الشحن أولاً ❌"), backgroundColor: Colors.redAccent));
+                      // التحقق من الرصيد حسب طريقة الدفع
+                      if (_paymentMethod == 'wallet' && _walletBalance < _proposedPrice!) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك الشخصي لا يكفي ❌"), backgroundColor: Colors.redAccent));
+                        return;
+                      } else if (_paymentMethod == 'family_wallet' && _familyWalletBalance < _proposedPrice!) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيد العائلة لا يكفي ❌"), backgroundColor: Colors.redAccent));
                         return;
                       }
 
                       setState(() => _isProcessingPayment = true);
+                      
+                      // التحقق من عملية شام كاش (إن وجدت)
                       final check = await ChamCashService.verifyTransaction(transactionId: txId, expectedAmount: _proposedPrice!);
                       if (!check['success']) {
                         setState(() => _isProcessingPayment = false);
@@ -1096,11 +1367,19 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
 
                       final prefs = await SharedPreferences.getInstance();
                       final userId = prefs.getString('user_id');
+                      
+                      // 🔥 الخصم من المحفظة الصحيحة
                       if (userId != null) {
-                        final newBalance = _walletBalance - _proposedPrice!;
-                        await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
+                        if (_paymentMethod == 'wallet') {
+                          final newBalance = _walletBalance - _proposedPrice!;
+                          await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
+                        } else if (_paymentMethod == 'family_wallet' && _sponsorId != null) {
+                          final newBalance = _familyWalletBalance - _proposedPrice!;
+                          await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', _sponsorId!);
+                        }
                       }
                     }
+                    
                     await _acceptPrice(_currentRideId!, _proposedPrice!, txId);
                     setState(() => _isProcessingPayment = false);
                   },
@@ -1128,6 +1407,54 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     );
   }
 
+  Widget _buildVehicleClassCard(String value, String title, String subtitle, IconData icon, StateSetter setStateBottomSheet) {
+    bool isSelected = _selectedVehicleClass == value;
+    return GestureDetector(
+      onTap: () {
+        setStateBottomSheet(() {
+          _selectedVehicleClass = value;
+        });
+      },
+      child: Container(
+        width: 120,
+        margin: const EdgeInsets.only(right: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isSelected ? _primaryColor.withValues(alpha: 0.15) : const Color(0xff1E293B),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? _primaryColor : Colors.white12,
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, color: isSelected ? _primaryColor : Colors.white54, size: 36),
+            const SizedBox(height: 8),
+            Text(
+              title,
+              style: TextStyle(
+                color: isSelected ? Colors.white : Colors.white70,
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              style: TextStyle(
+                color: isSelected ? _primaryColor : Colors.white38,
+                fontSize: 10,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ).animate(target: isSelected ? 1 : 0).scaleXY(end: 1.05, duration: 200.ms),
+    );
+  }
+
   void _showSearchRideSheet() {
     showModalBottomSheet(
       context: context,
@@ -1143,109 +1470,290 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
             color: Color(0xff090D1A),
             borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10))),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _pickupController,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: "من وين طالع؟",
-                  prefixIcon: Icon(Icons.my_location, color: _primaryColor),
-                ),
-                onChanged: (value) {
-                  _searchLocation(value);
-                  setStateBottomSheet(() {});
-                },
-              ),
-              if (_searchResults.isNotEmpty && _pickupController.text.isNotEmpty)
+          child: SingleChildScrollView(
+            physics: const BouncingScrollPhysics(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(child: Container(width: 40, height: 5, decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(10)))),
+                const SizedBox(height: 20),
+
                 Container(
-                  constraints: const BoxConstraints(maxHeight: 150),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: _searchResults.length,
-                    itemBuilder: (context, index) {
-                      final item = _searchResults[index];
-                      final displayName = item['display_name'] ?? 'موقع غير معروف';
-                      return Material(
-                        color: Colors.transparent,
-                        child: ListTile(
-                          title: Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                          onTap: () {
-                            setStateBottomSheet(() {
-                              _pickupController.text = displayName;
-                              _searchResults = [];
-                            });
-                          },
+                  margin: const EdgeInsets.only(bottom: 20),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setStateBottomSheet(() {
+                            _isDeliveryMode = false;
+                            _selectedVehicleClass = 'standard';
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: !_isDeliveryMode ? _primaryColor : Colors.transparent,
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.directions_car, color: !_isDeliveryMode ? Colors.black : Colors.white54, size: 20),
+                                const SizedBox(width: 8),
+                                Text("مشوار ركاب", style: TextStyle(color: !_isDeliveryMode ? Colors.black : Colors.white54, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ),
                         ),
-                      );
-                    },
+                      ),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setStateBottomSheet(() {
+                            _isDeliveryMode = true;
+                            _selectedVehicleClass = 'motorcycle'; 
+                            _pickupController.clear(); 
+                          }),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            decoration: BoxDecoration(
+                              color: _isDeliveryMode ? Colors.amber : Colors.transparent,
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.shopping_bag, color: _isDeliveryMode ? Colors.black : Colors.white54, size: 20),
+                                const SizedBox(width: 8),
+                                Text("جيبلي غرض", style: TextStyle(color: _isDeliveryMode ? Colors.black : Colors.white54, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _dropoffController,
-                style: const TextStyle(color: Colors.white),
-                decoration: InputDecoration(
-                  labelText: "لوين واصل؟",
-                  prefixIcon: Icon(Icons.flag, color: Colors.redAccent),
-                ),
-                onChanged: (value) {
-                  _searchLocation(value);
-                  setStateBottomSheet(() {});
-                },
-              ),
-              if (_searchResults.isNotEmpty && _dropoffController.text.isNotEmpty)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 150),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: _searchResults.length,
-                    itemBuilder: (context, index) {
-                      final item = _searchResults[index];
-                      final displayName = item['display_name'] ?? 'موقع غير معروف';
-                      return Material(
-                        color: Colors.transparent,
-                        child: ListTile(
-                          title: Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 14)),
-                          onTap: () {
-                            setStateBottomSheet(() {
-                              _dropoffController.text = displayName;
-                              _searchResults = [];
-                            });
-                          },
-                        ),
-                      );
-                    },
+                
+                TextField(
+                  controller: _pickupController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    labelText: _isDeliveryMode ? "من وين نجيب الغرض؟ (اتركه فارغ إذا شراء من أي مكان)" : "من وين طالع؟",
+                    prefixIcon: Icon(_isDeliveryMode ? Icons.storefront : Icons.my_location, color: _isDeliveryMode ? Colors.amber : _primaryColor),
                   ),
-                ),
-              const SizedBox(height: 20),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _buildPaymentOption('wallet', 'الدفع عبر شام كاش', Icons.account_balance_wallet, setStateBottomSheet),
-                ],
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 55,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: _primaryColor, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))),
-                  onPressed: () {
-                    if (_pickupController.text.isEmpty || _dropoffController.text.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("يرجى تحديد مواقع الانطلاق والوصول")));
-                      return;
-                    }
-                    _requestRide(_pickupController.text, _dropoffController.text);
-                    Navigator.pop(context);
+                  onChanged: (value) {
+                    _searchLocation(value);
+                    setStateBottomSheet(() {});
                   },
-                  child: const Text("اطلب الكابتن الآن 🚀", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
                 ),
-              ),
-            ],
+                if (_searchResults.isNotEmpty && _pickupController.text.isNotEmpty)
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 150),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _searchResults.length,
+                      itemBuilder: (context, index) {
+                        final item = _searchResults[index];
+                        final displayName = item['display_name'] ?? 'موقع غير معروف';
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            title: Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                            onTap: () {
+                              setStateBottomSheet(() {
+                                _pickupController.text = displayName;
+                                _searchResults = [];
+                              });
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _dropoffController,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    labelText: _isDeliveryMode ? "وين نسلمك الأغراض؟ (موقعك)" : "لوين واصل؟",
+                    prefixIcon: const Icon(Icons.flag, color: Colors.redAccent),
+                  ),
+                  onChanged: (value) {
+                    _searchLocation(value);
+                    setStateBottomSheet(() {});
+                  },
+                ),
+                if (_searchResults.isNotEmpty && _dropoffController.text.isNotEmpty)
+                  Container(
+                    constraints: const BoxConstraints(maxHeight: 150),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _searchResults.length,
+                      itemBuilder: (context, index) {
+                        final item = _searchResults[index];
+                        final displayName = item['display_name'] ?? 'موقع غير معروف';
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            title: Text(displayName, style: const TextStyle(color: Colors.white, fontSize: 14)),
+                            onTap: () {
+                              setStateBottomSheet(() {
+                                _dropoffController.text = displayName;
+                                _searchResults = [];
+                              });
+                            },
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                
+                const SizedBox(height: 24),
+                
+                const Text("اختر فئة الرحلة:", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16)),
+               const SizedBox(height: 12),
+                SizedBox(
+                  height: 145, 
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    children: [
+                      // 👤 إذا كان الوضع "مشوار ركاب" نسيّر الدباب كمركبة نقل سريعة وبأقل سعر
+                      if (!_isDeliveryMode) ...[
+                        _buildVehicleClassCard('standard', 'تكسي عادي', 'أوفر خيار ويومي', Icons.local_taxi, setStateBottomSheet),
+                        _buildVehicleClassCard('vip', 'سيارة VIP', 'راحة وفخامة سينمائية', Icons.directions_car, setStateBottomSheet),
+                        _buildVehicleClassCard('family', 'سيارة عائلية', 'تتسع لـ 7 ركاب', Icons.airport_shuttle, setStateBottomSheet),
+                        _buildVehicleClassCard('motorcycle', 'مشوار دباب', 'تجاوز الزحمة فوراً', Icons.two_wheeler, setStateBottomSheet),
+                      ] 
+                      // 📦 إذا كان الوضع "جيبلي غرض" نغير الفئات لتناسب الشحن والتوصيل
+                      else ...[
+                        _buildVehicleClassCard('motorcycle', 'توصيل ماتور', 'أسرع خيار للأغراض خفيفة الوزن', Icons.two_wheeler, setStateBottomSheet),
+                        _buildVehicleClassCard('standard', 'توصيل تكسي', 'للأغراض الكبيرة والوزن الثقيل', Icons.local_taxi, setStateBottomSheet),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.3),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      TextField(
+                        controller: _notesController,
+                        style: const TextStyle(color: Colors.white),
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          hintText: _isDeliveryMode ? "اكتب الأغراض أو سجلها بصوتك 🎙️..." : "تفاصيل إضافية (اختياري)...",
+                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+                          border: InputBorder.none,
+                        ),
+                      ),
+                      const Divider(color: Colors.white12),
+                      Row(
+                        children: [
+                          GestureDetector(
+                            onTap: () {
+                              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اضغط مطولاً على المايكروفون للتسجيل 🎙️')));
+                            },
+                            onLongPress: () async => await _startRecording(setStateBottomSheet),
+                            onLongPressEnd: (_) async => await _stopRecording(setStateBottomSheet),
+                            onLongPressCancel: () async => await _stopRecording(setStateBottomSheet),
+                            child: CircleAvatar(
+                              radius: 22,
+                              backgroundColor: _isRecording ? Colors.redAccent : (_isDeliveryMode ? Colors.amber : _primaryColor).withValues(alpha: 0.2),
+                              child: Icon(Icons.mic, color: _isRecording ? Colors.white : (_isDeliveryMode ? Colors.amber : _primaryColor)),
+                            ).animate(target: _isRecording ? 1 : 0).scaleXY(end: 1.2, duration: 200.ms),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: _isRecording
+                                ? const Text("جاري التسجيل... أفلت للإيقاف", style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold))
+                                : (_recordedFilePath != null
+                                    ? const Text("✅ تم إرفاق تسجيل صوتي", style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold))
+                                    : const Text("اضغط مطولاً لتسجيل طلبك بالصوت", style: TextStyle(color: Colors.white54, fontSize: 12))),
+                          ),
+                          if (!_isRecording && _recordedFilePath != null)
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                              onPressed: () => setStateBottomSheet(() => _recordedFilePath = null),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                
+                const SizedBox(height: 24),
+                
+               // 🔥 خيارات الدفع الذكية
+                Center(
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _buildPaymentOption('wallet', 'محفظتي', Icons.account_balance_wallet, setStateBottomSheet),
+                      if (_hasFamilySponsor)
+                        _buildPaymentOption('family_wallet', 'محفظة العائلة', Icons.family_restroom, setStateBottomSheet),
+                    ],
+                  ),
+                ),
+                
+                const SizedBox(height: 20),
+                
+                SizedBox(
+                  width: double.infinity,
+                  height: 55,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _isDeliveryMode ? Colors.amber : _primaryColor, 
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15))
+                    ),
+                    onPressed: _isProcessingPayment ? null : () {
+                      String finalPickup = _pickupController.text.trim();
+                      
+                      if (_isDeliveryMode && finalPickup.isEmpty) {
+                        finalPickup = "طلب شراء أغراض (حسب الملاحظات المكتوبة)";
+                      }
+
+                      if (!_isDeliveryMode && finalPickup.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("يرجى تحديد مكان الانطلاق")));
+                        return;
+                      }
+                      if (_dropoffController.text.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("يرجى تحديد مكان الوصول")));
+                        return;
+                      }
+
+                      if (_isDeliveryMode && _notesController.text.trim().isEmpty && _recordedFilePath == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("أرجوك اكتب الأغراض اللي بدك نشتريها أو سجلها بصوتك 🙏"), backgroundColor: Colors.orange));
+                        return;
+                      }
+
+                      _requestRide(finalPickup, _dropoffController.text);
+                      Navigator.pop(context);
+                    },
+                    child: _isProcessingPayment 
+                        ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2.5))
+                        : Text(
+                            _isDeliveryMode ? "إرسال الطلب للكابتن 📦" : "اطلب الكابتن الآن 🚀", 
+                            style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)
+                          ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1314,6 +1822,19 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       final carColor = _currentDriver?['car_color'] ?? '';
       final carImage = _currentDriver?['car_image_url'];
       final rating = _currentDriver?['rating'] ?? 4.5;
+      
+      final classType = _currentDriver?['vehicle_class'] ?? 'standard';
+      final classDetails = _getClassDetails(classType);
+
+      String statusText = '';
+      Color statusColor = Colors.white;
+      if (_rideStatus == 'accepted') {
+         statusText = '🟡 الكابتن في الطريق إليك';
+         statusColor = Colors.amber;
+      } else if (_rideStatus == 'started') {
+         statusText = '🟢 الرحلة بدأت، طريق السلامة!';
+         statusColor = Colors.greenAccent;
+      }
 
       return _buildGlassContainer(
         padding: const EdgeInsets.all(16),
@@ -1321,26 +1842,57 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (statusText.isNotEmpty)
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                ),
+                child: Center(
+                  child: Text(statusText, style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                ),
+              ).animate().fade().scale(),
+
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: const Color(0xff1E293B),
-                    border: Border.all(color: _primaryColor.withValues(alpha: 0.2)),
-                  ),
-                  child: carImage != null
-                      ? ClipOval(
-                          child: Image.network(
-                            carImage,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => const Icon(Icons.directions_car, color: Colors.white54, size: 30),
-                          ),
-                        )
-                      : const Icon(Icons.directions_car, color: Colors.white54, size: 30),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xff1E293B),
+                        border: Border.all(color: _primaryColor.withValues(alpha: 0.2)),
+                      ),
+                      child: carImage != null
+                          ? ClipOval(
+                              child: Image.network(
+                                carImage,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) => const Icon(Icons.directions_car, color: Colors.white54, size: 30),
+                              ),
+                            )
+                          : const Icon(Icons.directions_car, color: Colors.white54, size: 30),
+                    ),
+                    Positioned(
+                      bottom: -4, right: -4,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: classDetails['color'],
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xff090D1A), width: 2),
+                        ),
+                        child: Icon(classDetails['icon'], color: Colors.black, size: 12),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -1382,32 +1934,45 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                             ),
                           ],
                         ),
-                      if (driverPhone.isNotEmpty)
-                        Text(
-                          '📞 $driverPhone',
-                          style: const TextStyle(color: Colors.white54, fontSize: 12),
-                        ),
                     ],
                   ),
                 ),
                 if (_rideStatus != 'completed' && _rideStatus != 'cancelled' && _rideStatus.isNotEmpty)
-                  GestureDetector(
-                    onTap: _openChat,
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: _primaryColor.withValues(alpha: 0.1),
-                        shape: BoxShape.circle,
+                  Row(
+                    children: [
+                      GestureDetector(
+                        onTap: _openChat,
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(color: _primaryColor.withValues(alpha: 0.1), shape: BoxShape.circle),
+                          child: Icon(Icons.chat, color: _primaryColor, size: 18),
+                        ),
                       ),
-                      child: Icon(Icons.chat, color: _primaryColor, size: 20),
-                    ),
+                      const SizedBox(width: 8),
+                      if (driverPhone.isNotEmpty)
+                        GestureDetector(
+                          onTap: () async {
+                            final Uri launchUri = Uri(scheme: 'tel', path: driverPhone);
+                            if (await canLaunchUrl(launchUri)) {
+                              await launchUrl(launchUri);
+                            } else {
+                              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح تطبيق الاتصال')));
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: Colors.greenAccent.withValues(alpha: 0.1), shape: BoxShape.circle),
+                            child: const Icon(Icons.phone, color: Colors.greenAccent, size: 18),
+                          ),
+                        ),
+                    ],
                   ),
               ],
             ),
-            const SizedBox(height: 8),
+            const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(color: Colors.white12, height: 1)),
             Row(
               children: [
-                Icon(Icons.location_on, color: Colors.redAccent, size: 16),
+                const Icon(Icons.location_on, color: Colors.redAccent, size: 16),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -1419,9 +1984,10 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 6),
             Row(
               children: [
-                Icon(Icons.flag, color: Colors.greenAccent, size: 16),
+                const Icon(Icons.flag, color: Colors.greenAccent, size: 16),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -1433,7 +1999,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1449,9 +2015,54 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
               ],
             ),
             if (_driverPosition != null && _rideStatus != 'completed' && _rideStatus != 'cancelled')
-              Text(
-                '📍 الكابتن على بعد ${_distanceToDriver.toStringAsFixed(1)} كم',
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '📍 الكابتن على بعد ${_distanceToDriver.toStringAsFixed(1)} كم',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ),
+              
+            if (_rideStatus == 'accepted' || _rideStatus == 'started')
+              Container(
+                margin: const EdgeInsets.only(top: 16),
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () async {
+                    final confirm = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        backgroundColor: const Color(0xff0F172A),
+                        title: const Text('إلغاء الطلب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                        content: const Text('هل أنت متأكد أنك تريد إلغاء الرحلة؟', style: TextStyle(color: Colors.white70)),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع', style: TextStyle(color: Colors.white54))),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('نعم، أوقف الطلب', style: TextStyle(color: Colors.white)),
+                          ),
+                        ],
+                      ),
+                    );
+
+                    if (confirm == true && _currentRideId != null) {
+                      try {
+                        await Supabase.instance.client.from('rides').update({
+                          'status': 'cancelled',
+                          'cancelled_by': 'passenger',
+                        }).eq('id', _currentRideId!);
+                      } catch (e) {
+                        debugPrint("خطأ في إلغاء الرحلة: $e");
+                      }
+                    }
+                  },
+                  style: TextButton.styleFrom(
+                    backgroundColor: Colors.redAccent.withValues(alpha: 0.1),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: const Text('إلغاء الرحلة ❌', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+                ),
               ),
           ],
         ),
@@ -1477,7 +2088,6 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                   );
                 }).toList(),
               ),
-              // ✅ تم إزالة const
               MarkerLayer(
                 markers: [
                   Marker(
@@ -1555,14 +2165,25 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
               ],
             ),
           ),
+          // 🔥 زر تحديد الموقع (مرفوع للأعلى قليلاً لتجنب تغطية الإعلانات)
           Positioned(
-            bottom: 120, right: 20,
+            bottom: 245, right: 20,
             child: FloatingActionButton(
               backgroundColor: const Color(0xff1E293B),
               child: Icon(Icons.my_location, color: _primaryColor),
               onPressed: () => _mapController.move(_currentPosition, 15.5),
             ).animate().scale(delay: 300.ms),
           ),
+          
+          // 🔥 مكان ظهور الإعلانات الديناميكية
+          if (_currentRideId == null && !_isWaitingForDriverPrice)
+            Positioned(
+              bottom: 120, 
+              left: 0, 
+              right: 0,
+              child: _buildAdsCarousel().animate().fade(duration: 800.ms).slideY(begin: 0.5),
+            ),
+
           if (_currentRideId == null && !_isWaitingForDriverPrice)
             Positioned(
               bottom: 30, left: 20, right: 20,
@@ -1594,25 +2215,19 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     );
   }
 
-  String _calculateDistance(LatLng driverPos) {
-    final distanceInMeters = Geolocator.distanceBetween(
-      _currentPosition.latitude,
-      _currentPosition.longitude,
-      driverPos.latitude,
-      driverPos.longitude,
-    );
-    return (distanceInMeters / 1000).toStringAsFixed(1);
-  }
-
   @override
   void dispose() {
     _pickupController.dispose();
     _dropoffController.dispose();
     _transactionController.dispose();
     _ratingCommentController.dispose();
+    _notesController.dispose();
+    _audioRecorder.dispose(); 
     _rideChannel?.unsubscribe();
     _driverLocationChannel?.unsubscribe();
     _pollingTimer?.cancel();
+    _adsTimer?.cancel(); // إيقاف مؤقت الإعلانات
+    _adsPageController.dispose();
     super.dispose();
   }
 }
