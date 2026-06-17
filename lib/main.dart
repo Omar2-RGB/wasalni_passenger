@@ -2,9 +2,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/splash_screen.dart';
-
+import 'package:flutter_dotenv/flutter_dotenv.dart'; // هذا السطر لازم يكون موجود
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load(fileName: ".env"); // تحميل ملف .env
   await Supabase.initialize(
     url: 'https://ioibmpzageijxvmsqpem.supabase.co',
     anonKey: 'sb_publishable_3jNA9wjj8Ns3YB2y7AT48g_ZmmNfJQW',

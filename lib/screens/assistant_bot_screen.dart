@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_generative_ai/google_generative_ai.dart'; 
-
+import 'package:flutter_dotenv/flutter_dotenv.dart'; // 👈 لا تنسى الاستيراد
 class AssistantBotScreen extends StatefulWidget {
   const AssistantBotScreen({super.key});
 
@@ -24,7 +24,7 @@ class _AssistantBotScreenState extends State<AssistantBotScreen>
   final ScrollController _scrollController = ScrollController();
 
   // 🔥 مفتاح الـ API الخاص بك
-final String _apiKey = '';  
+final String _apiKey = dotenv.env['API_KEY'] ?? '';
   late final GenerativeModel _model;
   late final ChatSession _chatSession;
   bool _isTyping = false;
