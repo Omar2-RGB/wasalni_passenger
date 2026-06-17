@@ -135,7 +135,7 @@ class _WalletScreenState extends State<WalletScreen> {
                         children: [
                           const Icon(Icons.copy, color: Colors.greenAccent, size: 16),
                           const SizedBox(width: 8),
-                          const Text('0995339401', style: TextStyle(color: Colors.greenAccent, fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2)),
+                          const Text('df6eb1645887d45fe6538cdd24ad0999', style: TextStyle(color: Colors.greenAccent, fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2)),
                         ],
                       ),
                       const SizedBox(height: 8),

@@ -1335,54 +1335,66 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                   ),
-             onPressed: _isProcessingPayment ? null : () async {
-                    String txId = '';
-                    
-                    // إذا كان الدفع عبر المحفظة الشخصية أو العائلية
-                    if (_paymentMethod == 'wallet' || _paymentMethod == 'family_wallet') {
-                      txId = _transactionController.text.trim();
-                      if (txId.isEmpty) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء إدخال رقم العملية أولاً")));
-                        return;
-                      }
+          onPressed: _isProcessingPayment ? null : () async {
+  String txId = '';
+  
+  // ==========================================
+  // 1. الدفع عبر المحفظة العائلية (خصم مباشر من الأب)
+  // ==========================================
+  if (_paymentMethod == 'family_wallet') {
+    if (_familyWalletBalance < _proposedPrice!) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيد العائلة لا يكفي ❌"), backgroundColor: Colors.redAccent));
+      return;
+    }
+    setState(() => _isProcessingPayment = true);
+    
+    // الخصم من رصيد الأب
+    if (_sponsorId != null) {
+      final newBalance = _familyWalletBalance - _proposedPrice!;
+      await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', _sponsorId!);
+    }
+  } 
+  // ==========================================
+  // 2. الدفع عبر المحفظة الشخصية (يطلب شام كاش)
+  // ==========================================
+  else if (_paymentMethod == 'wallet') {
+    txId = _transactionController.text.trim();
+    if (txId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء إدخال رقم العملية أولاً")));
+      return;
+    }
+    if (_walletBalance < _proposedPrice!) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك الشخصي لا يكفي ❌"), backgroundColor: Colors.redAccent));
+      return;
+    }
 
-                      // التحقق من الرصيد حسب طريقة الدفع
-                      if (_paymentMethod == 'wallet' && _walletBalance < _proposedPrice!) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك الشخصي لا يكفي ❌"), backgroundColor: Colors.redAccent));
-                        return;
-                      } else if (_paymentMethod == 'family_wallet' && _familyWalletBalance < _proposedPrice!) {
-                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيد العائلة لا يكفي ❌"), backgroundColor: Colors.redAccent));
-                        return;
-                      }
+    setState(() => _isProcessingPayment = true);
+    
+    // التحقق من شام كاش
+    final check = await ChamCashService.verifyTransaction(transactionId: txId, expectedAmount: _proposedPrice!);
+    if (!check['success']) {
+      setState(() => _isProcessingPayment = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(check['message']), backgroundColor: Colors.redAccent));
+      return;
+    }
 
-                      setState(() => _isProcessingPayment = true);
-                      
-                      // التحقق من عملية شام كاش (إن وجدت)
-                      final check = await ChamCashService.verifyTransaction(transactionId: txId, expectedAmount: _proposedPrice!);
-                      if (!check['success']) {
-                        setState(() => _isProcessingPayment = false);
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(check['message']), backgroundColor: Colors.redAccent));
-                        return;
-                      }
-
-                      final prefs = await SharedPreferences.getInstance();
-                      final userId = prefs.getString('user_id');
-                      
-                      // 🔥 الخصم من المحفظة الصحيحة
-                      if (userId != null) {
-                        if (_paymentMethod == 'wallet') {
-                          final newBalance = _walletBalance - _proposedPrice!;
-                          await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
-                        } else if (_paymentMethod == 'family_wallet' && _sponsorId != null) {
-                          final newBalance = _familyWalletBalance - _proposedPrice!;
-                          await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', _sponsorId!);
-                        }
-                      }
-                    }
-                    
-                    await _acceptPrice(_currentRideId!, _proposedPrice!, txId);
-                    setState(() => _isProcessingPayment = false);
-                  },
+    // الخصم من رصيد الراكب
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getString('user_id');
+    if (userId != null) {
+      final newBalance = _walletBalance - _proposedPrice!;
+      await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
+    }
+  } 
+  // 3. الدفع الكاش (في حال ضفتها مستقبلاً)
+  else {
+    setState(() => _isProcessingPayment = true);
+  }
+  
+  // تأكيد الرحلة وإرسال البيانات
+  await _acceptPrice(_currentRideId!, _proposedPrice!, txId);
+  setState(() => _isProcessingPayment = false);
+},
                   child: _isProcessingPayment
                       ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                       : const Text('موافق وتأكيد الحجز', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:wasalni_passenger/screens/settings_screen.dart';
 import 'family_wallet_screen.dart';
 import 'auth_screen.dart';
 import 'wallet_screen.dart';
@@ -227,6 +228,8 @@ class _AppDrawerState extends State<AppDrawer> {
                   title: 'الإعدادات',
                   onTap: () {
                     Navigator.pop(context);
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+
                   },
                   delay: 150,
                 ),

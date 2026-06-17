@@ -235,33 +235,45 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             final driverIdPayload = payload.newRecord['driver_id'];
             final prefs = await SharedPreferences.getInstance();
             final currentDriverId = prefs.getString('user_id');
+if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
+  // 🔥 الحل: جلب بيانات الرحلة كاملة مرة أخرى للتأكد من وجود الرابط والراكب
+  final supabase = Supabase.instance.client;
+  final fullRideData = await supabase
+      .from('rides')
+      .select('*, passenger:passenger_id(full_name, phone_number)')
+      .eq('id', rideId)
+      .maybeSingle();
 
-            if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
-              setState(() {
-                _activeRideId = rideId;
-                _activeRideData = Map<String, dynamic>.from(payload.newRecord);
-                _passengerPickupLocation = LatLng(
-                  payload.newRecord['pickup_lat']?.toDouble() ?? _currentPosition.latitude,
-                  payload.newRecord['pickup_lng']?.toDouble() ?? _currentPosition.longitude,
-                );
-              });
-              if (_passengerPickupLocation != null) {
-                _fetchRoute(_currentPosition, _passengerPickupLocation!);
-              }
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('✅ الراكب وافق على السعر! يمكنك التوجه إليه.'), backgroundColor: Colors.green),
-                );
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => DriverRideDetailsScreen(
-                      rideId: rideId,
-                      rideData: _activeRideData!,
-                    ),
-                  ),
-                );
-              }
+  if (fullRideData != null) {
+    setState(() {
+      _activeRideId = rideId;
+      _activeRideData = fullRideData; // استخدام البيانات الكاملة بدل الـ payload الناقص
+      _passengerPickupLocation = LatLng(
+        fullRideData['pickup_lat']?.toDouble() ?? _currentPosition.latitude,
+        fullRideData['pickup_lng']?.toDouble() ?? _currentPosition.longitude,
+      );
+    });
+    
+    if (_passengerPickupLocation != null) {
+      _fetchRoute(_currentPosition, _passengerPickupLocation!);
+    }
+    
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('✅ الراكب وافق على السعر! يمكنك التوجه إليه.'), backgroundColor: Colors.green),
+      );
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DriverRideDetailsScreen(
+            rideId: rideId,
+            rideData: _activeRideData!, // الآن سيمرر البيانات وفيها voice_note_url
+          ),
+        ),
+      );
+    }
+  }
+
             } else if (newStatus == 'cancelled' || newStatus == 'completed') {
               if (rideId == _activeRideId) {
                 setState(() {

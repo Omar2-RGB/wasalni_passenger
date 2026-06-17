@@ -5,14 +5,12 @@ import 'screens/splash_screen.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart'; // هذا السطر لازم يكون موجود
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // تغليف عملية التحميل بـ try-catch لمنع انهيار التطبيق
-  try {
-    await dotenv.load(fileName: ".env");
-  } catch (e) {
-    debugPrint("⚠️ لم يتم العثور على ملف .env (هذا طبيعي في بعض إصدارات الـ APK).");
-  }
-
+  
+  // تأكد من وجود await هنا
+  await dotenv.load(fileName: ".env").catchError((e) {
+    debugPrint("Dotenv failed to load: $e");
+  });
+  
   await Supabase.initialize(
     url: 'https://ioibmpzageijxvmsqpem.supabase.co',
     anonKey: 'sb_publishable_3jNA9wjj8Ns3YB2y7AT48g_ZmmNfJQW',
