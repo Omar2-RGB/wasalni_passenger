@@ -24,8 +24,8 @@ class _AssistantBotScreenState extends State<AssistantBotScreen>
   final ScrollController _scrollController = ScrollController();
 
   // 🔥 مفتاح الـ API الخاص بك
-final String _apiKey = dotenv.env['API_KEY'] ?? '';
-  late final GenerativeModel _model;
+// في تعريف الـ API Key داخل assistant_bot_screen.dart
+final String _apiKey = dotenv.env['API_KEY'] ?? 'AQ.Ab8RN6LscmkxqXWW3JcOCjbUL7F-YSHv6Zh0Xp7V7qNc6JTNfQ';  late final GenerativeModel _model;
   late final ChatSession _chatSession;
   bool _isTyping = false;
 

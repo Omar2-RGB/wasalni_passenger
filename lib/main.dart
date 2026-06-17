@@ -3,16 +3,23 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/splash_screen.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart'; // هذا السطر لازم يكون موجود
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env"); // تحميل ملف .env
+
+  // تغليف عملية التحميل بـ try-catch لمنع انهيار التطبيق
+  try {
+    await dotenv.load(fileName: ".env");
+  } catch (e) {
+    debugPrint("⚠️ لم يتم العثور على ملف .env (هذا طبيعي في بعض إصدارات الـ APK).");
+  }
+
   await Supabase.initialize(
     url: 'https://ioibmpzageijxvmsqpem.supabase.co',
     anonKey: 'sb_publishable_3jNA9wjj8Ns3YB2y7AT48g_ZmmNfJQW',
   );
+  
   runApp(const WasalniApp());
 }
-
 class WasalniApp extends StatelessWidget {
   const WasalniApp({super.key});
 

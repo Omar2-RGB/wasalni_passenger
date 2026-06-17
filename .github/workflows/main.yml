@@ -8,21 +8,25 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
       
-      - uses: subosito/flutter-action@v2
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
           
-      - run: flutter pub get
+      - name: Get dependencies
+        run: flutter pub get
       
-      # 🔥 الخطوة السحرية: إنشاء ملف .env وهمي لكي يمر البناء
       - name: Create .env file
-        run: echo "API_KEY=dummy_key" > .env
+        run: echo "API_KEY=${{ secrets.API_KEY }}" > .env
         
-      - run: flutter build apk --release
+      - name: Build APK
+        run: flutter build apk --release
       
-      - uses: actions/upload-artifact@v4
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
