@@ -4,7 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
-
+import 'dart:convert';
+import 'package:http/http.dart' as http;
 class AssistantBotScreen extends StatefulWidget {
   const AssistantBotScreen({super.key});
 
@@ -72,8 +73,7 @@ class _AssistantBotScreenState extends State<AssistantBotScreen> with SingleTick
     _scrollController.dispose();
     super.dispose();
   }
-
-  Future<void> _sendMessage(String text) async {
+Future<void> _sendMessage(String text) async {
     if (text.trim().isEmpty) return;
 
     setState(() {
@@ -83,33 +83,31 @@ class _AssistantBotScreenState extends State<AssistantBotScreen> with SingleTick
     _messageController.clear();
     _scrollToBottom();
 
-    // التأكد من أن البوت جاهز للعمل
-    if (_chatSession == null) {
-       setState(() {
-        _isTyping = false;
-        _messages.add({'text': 'عذراً، البوت غير متصل حالياً، جرب لاحقاً.', 'isBot': true, 'time': DateTime.now()});
-      });
-      return;
+    // ⏱️ تأخير وهمي ليعطي المستخدم شعور بأن البوت يفكر
+    await Future.delayed(const Duration(milliseconds: 800));
+
+    // 🔥 الذكاء الاصطناعي "المنطقي" (بدون API)
+    String reply = "أهلاً بك! أنا مساعد وصلني الرقمي. "
+                   "عذراً، هل يمكنك إعادة صياغة سؤالك؟ أنا هنا لأساعدك في (طلب سيارة، الدفع، أو استفسارات عامة).";
+
+    String t = text.toLowerCase();
+
+    if (t.contains('طلب') || t.contains('سيارة') || t.contains('تكسي')) {
+      reply = "لطلب سيارة، اضغط على زر 'بحث مسار' في الشاشة الرئيسية، حدد مكان الانطلاق والوصول، واضغط 'اطلب الكابتن'. رح يظهر لك عرض السعر فوراً! 🚕";
+    } else if (t.contains('دفع') || t.contains('محفظة') || t.contains('شام كاش')) {
+      reply = "للدفع، تأكد من شحن محفظتك عبر 'شام كاش'. عند وصول عرض السعر من الكابتن، أدخل رقم العملية في الحقل المخصص واضغط 'تأكيد الحجز'. 💳";
+    } else if (t.contains('توصيل') || t.contains('أغراض')) {
+      reply = "طبعاً! في الشاشة الرئيسية، فعل وضع 'جيبلي غرض'، وحدد المتجر والوجهة، وسجل طلبك صوتياً أو كتابياً ورح يوصلك الكابتن بسرعة. 📦";
+    } else if (t.contains('شلونك') || t.contains('مرحبا')) {
+      reply = "أنا بخير يا طيب، جاهز ومستعد أساعدك بأي شي بيخص تطبيق وصلني! شو في ببالك؟ 😊";
     }
 
-    try {
-      final response = await _chatSession!.sendMessage(Content.text(text));
-      final botResponse = response.text ?? 'لم أفهم، هل يمكنك التوضيح؟';
-
-      setState(() {
-        _isTyping = false;
-        _messages.add({'text': botResponse, 'isBot': true, 'time': DateTime.now()});
-      });
-      _scrollToBottom();
-    } catch (e) {
-      setState(() {
-        _isTyping = false;
-        _messages.add({'text': 'مشكلة في الاتصال بالإنترنت 🔌', 'isBot': true, 'time': DateTime.now()});
-      });
-      _scrollToBottom();
-    }
+    setState(() {
+      _isTyping = false;
+      _messages.add({'text': reply, 'isBot': true, 'time': DateTime.now()});
+    });
+    _scrollToBottom();
   }
-
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {

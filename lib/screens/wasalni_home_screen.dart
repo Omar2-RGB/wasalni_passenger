@@ -600,8 +600,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       }
     }
   }
-
-  Future<void> _requestRide(String pickup, String dropoff) async {
+Future<void> _requestRide(String pickup, String dropoff) async {
     final prefs = await SharedPreferences.getInstance();
     final userId = prefs.getString('user_id');
     if (userId == null) {
@@ -637,9 +636,14 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
         'voice_note_url': voiceNoteUrl, 
       };
 
-      final response = await supabase.from('rides').insert(rideData).select().single();
+      // 🎯 التصحيح هنا: قمنا بإدخال الرحلة بجدول rides، وفحصنا الـ null بأمان تام
+      final response = await supabase
+          .from('rides')
+          .insert(rideData)
+          .select()
+          .maybeSingle();
 
-      if (mounted) {
+      if (response != null && mounted) {
         setState(() {
           _currentRideId = response['id'].toString();
           _recordedFilePath = null; 
@@ -656,7 +660,6 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       if (mounted) setState(() => _isProcessingPayment = false);
     }
   }
-
   Future<void> _acceptPrice(String rideId, double price, [String? transactionId]) async {
     try {
       final supabase = Supabase.instance.client;

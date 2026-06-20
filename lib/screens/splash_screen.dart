@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'auth_screen.dart';
+import 'auth_gate.dart'; // 1. التعديل الأول هنا (استبدلنا auth_screen بـ auth_gate)
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -12,7 +12,6 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> {
-  // ✅ اللون الأساسي الجديد (أزرق سماوي)
   final Color _primaryColor = const Color(0xFF00E5FF);
 
   @override
@@ -22,7 +21,8 @@ class _SplashScreenState extends State<SplashScreen> {
       Navigator.pushReplacement(
         context,
         PageRouteBuilder(
-          pageBuilder: (_, __, ___) => const AuthScreen(),
+          // 2. التعديل الثاني والأخير هنا:
+          pageBuilder: (_, __, ___) => const AuthGate(), 
           transitionsBuilder: (_, animation, __, child) =>
               FadeTransition(opacity: animation, child: child),
         ),
@@ -36,7 +36,6 @@ class _SplashScreenState extends State<SplashScreen> {
       backgroundColor: const Color(0xFF050914),
       body: Stack(
         children: [
-          // 1. خلفية داكنة متدرجة وأنيقة
           Positioned.fill(
             child: Container(
               decoration: const BoxDecoration(
@@ -44,15 +43,14 @@ class _SplashScreenState extends State<SplashScreen> {
                   begin: Alignment.topRight,
                   end: Alignment.bottomLeft,
                   colors: [
-                    Color(0xFF0F172A), // كحلي غامق جداً
-                    Color(0xFF050914), // أسود ليلي
+                    Color(0xFF0F172A), 
+                    Color(0xFF050914), 
                   ],
                 ),
               ),
             ),
           ),
           
-          // 2. توهج نيون ناعم جداً خلف اللوغو
           Center(
             child: Container(
               width: 250,
@@ -61,7 +59,7 @@ class _SplashScreenState extends State<SplashScreen> {
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: _primaryColor.withValues(alpha: 0.06), // ✅ استخدام withValues
+                    color: _primaryColor.withValues(alpha: 0.06), 
                     blurRadius: 100,
                     spreadRadius: 20,
                   ),
@@ -70,12 +68,10 @@ class _SplashScreenState extends State<SplashScreen> {
             ),
           ),
 
-          // 3. المحتوى (اللوغو والنصوص)
           Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                // اللوغو بدون إطارات
                 Image.asset(
                   'assets/images/logo.png',
                   width: 160,
@@ -83,13 +79,12 @@ class _SplashScreenState extends State<SplashScreen> {
                   errorBuilder: (_, __, ___) => Icon(
                     Icons.car_rental,
                     size: 100,
-                    color: _primaryColor, // ✅ استخدام اللون الجديد
+                    color: _primaryColor, 
                   ),
                 ).animate().scale(duration: 800.ms, curve: Curves.easeOutBack).fadeIn(),
                 
                 const SizedBox(height: 30),
                 
-                // اسم التطبيق
                 const Text(
                   'وصلني',
                   style: TextStyle(
@@ -102,12 +97,11 @@ class _SplashScreenState extends State<SplashScreen> {
                 
                 const SizedBox(height: 8),
                 
-                // الشعار الفرعي بلون الهوية
                 Text(
                   'أسرع طريق إليك',
                   style: TextStyle(
                     fontSize: 16,
-                    color: _primaryColor, // ✅ استخدام اللون الجديد
+                    color: _primaryColor, 
                     letterSpacing: 1.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -115,9 +109,8 @@ class _SplashScreenState extends State<SplashScreen> {
 
                 const SizedBox(height: 60),
                 
-                // مؤشر تحميل
                 CircularProgressIndicator(
-                  color: _primaryColor, // ✅ استخدام اللون الجديد
+                  color: _primaryColor, 
                   strokeWidth: 3,
                 ).animate().fade(delay: 800.ms),
               ],

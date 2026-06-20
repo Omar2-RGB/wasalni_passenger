@@ -7,7 +7,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
   // تأكد من وجود await هنا
-  await dotenv.load(fileName: ".env").catchError((e) {
+ await dotenv.load(fileName: ".env").catchError((e) {
     debugPrint("Dotenv failed to load: $e");
   });
   
