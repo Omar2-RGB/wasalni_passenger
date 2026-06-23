@@ -52,7 +52,9 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   bool _isShared = false;
   int _sharedSeats = 1;
   double _walletBalance = 0.0;
-  String _paymentMethod = 'wallet';
+  
+  // 🔥 تم التعديل: جعل الكاش هو الخيار الافتراضي لسرعة الطلب
+  String _paymentMethod = 'cash'; 
   
   String _selectedVehicleClass = 'standard'; 
   bool _isDeliveryMode = false;
@@ -81,10 +83,12 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   final AudioRecorder _audioRecorder = AudioRecorder();
   bool _isRecording = false;
   String? _recordedFilePath;
-// 🔥 متغيرات المحفظة العائلية
+
+  // 🔥 متغيرات المحفظة العائلية
   bool _hasFamilySponsor = false;
   String? _sponsorId;
   double _familyWalletBalance = 0.0;
+  
   // 🔥 متغيرات الإعلانات
   List<Map<String, dynamic>> _adsList = [];
   late PageController _adsPageController;
@@ -111,9 +115,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     }
   }
 
- // 🔥 تحديث دالة فئة المركبة لتدعم مشاوير الدباب للركاب
   Map<String, dynamic> _getClassDetails(String? classType) {
-    // نحدد إذا كانت الرحلة الحالية هي توصيل أغراض بناءً على حالة الواجهة أو نصوص الرحلة
     bool isDelivery = _isDeliveryMode || _currentPickup.contains('📦');
     
     switch (classType) {
@@ -132,14 +134,13 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
   @override
   void initState() {
     super.initState();
-    _adsPageController = PageController(viewportFraction: 0.9); // تهيئة متحكم الإعلانات
+    _adsPageController = PageController(viewportFraction: 0.9);
     _loadWalletBalance();
     _initUserAndListeners();
     _startPolling();
-    _fetchAds(); // 🔥 جلب الإعلانات فور فتح التطبيق
+    _fetchAds();
   }
 
-  // 🔥 دالة جلب الإعلانات من قاعدة البيانات
   Future<void> _fetchAds() async {
     try {
       final supabase = Supabase.instance.client;
@@ -159,7 +160,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       debugPrint("خطأ في جلب الإعلانات: $e");
     }
   }
-// 🔥 دالة التحقق من وجود ممول عائلي للراكب
+
   Future<void> _checkFamilySponsor() async {
     final prefs = await SharedPreferences.getInstance();
     final userId = prefs.getString('user_id');
@@ -178,7 +179,6 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
         setState(() {
           _hasFamilySponsor = true;
           _sponsorId = response['sponsor_id'];
-          // جلب رصيد الممول
           _familyWalletBalance = (response['sponsor']['balance'] ?? 0).toDouble();
         });
       }
@@ -186,7 +186,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
       debugPrint("خطأ في التحقق من العائلة: $e");
     }
   }
-  // 🔥 مؤقت تقليب الإعلانات التلقائي
+
   void _startAdsTimer() {
     _adsTimer?.cancel();
     if (_adsList.length > 1) {
@@ -515,7 +515,7 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
     await _getCurrentLocation();
     await _fetchNearbyDrivers();
     await _checkActiveRide();
-    await _checkFamilySponsor(); // 👈 ضفناها هنا
+    await _checkFamilySponsor();
     _setupRideListener();
   }
 
@@ -593,14 +593,15 @@ class _WasalniHomeScreenState extends State<WasalniHomeScreen> {
           _calculateDistanceAndTime(_driverPosition!, _currentPosition);
         }
       }
-      if (response != null && response['status'] == 'completed' && !_isRatingSubmitted) {
+      if (response['status'] == 'completed' && !_isRatingSubmitted) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _showRatingDialog();
         });
       }
     }
   }
-Future<void> _requestRide(String pickup, String dropoff) async {
+
+  Future<void> _requestRide(String pickup, String dropoff) async {
     final prefs = await SharedPreferences.getInstance();
     final userId = prefs.getString('user_id');
     if (userId == null) {
@@ -636,7 +637,6 @@ Future<void> _requestRide(String pickup, String dropoff) async {
         'voice_note_url': voiceNoteUrl, 
       };
 
-      // 🎯 التصحيح هنا: قمنا بإدخال الرحلة بجدول rides، وفحصنا الـ null بأمان تام
       final response = await supabase
           .from('rides')
           .insert(rideData)
@@ -660,6 +660,7 @@ Future<void> _requestRide(String pickup, String dropoff) async {
       if (mounted) setState(() => _isProcessingPayment = false);
     }
   }
+
   Future<void> _acceptPrice(String rideId, double price, [String? transactionId]) async {
     try {
       final supabase = Supabase.instance.client;
@@ -681,51 +682,6 @@ Future<void> _requestRide(String pickup, String dropoff) async {
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e'), backgroundColor: Colors.red));
-    }
-  }
-
-  Future<void> _cancelActiveRide() async {
-    if (_currentRideId == null) return;
-    
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xff0F172A),
-        title: const Text('إلغاء الطلب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: const Text('هل أنت متأكد أنك تريد إلغاء الرحلة؟', style: TextStyle(color: Colors.white70)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('تراجع', style: TextStyle(color: Colors.white54))),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('نعم، أوقف الطلب', style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      try {
-        await Supabase.instance.client.from('rides').update({
-          'status': 'cancelled',
-          'cancelled_by': 'passenger',
-        }).eq('id', _currentRideId!);
-        
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم إلغاء الرحلة بنجاح'), backgroundColor: Colors.orange));
-        }
-      } catch (e) {
-        debugPrint("خطأ في إلغاء الرحلة: $e");
-      }
-    }
-  }
-
-  Future<void> _callDriver(String phoneNumber) async {
-    final Uri launchUri = Uri(scheme: 'tel', path: phoneNumber);
-    if (await canLaunchUrl(launchUri)) {
-      await launchUrl(launchUri);
-    } else {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر فتح تطبيق الاتصال 📞', style: TextStyle(color: Colors.white)), backgroundColor: Colors.redAccent));
     }
   }
 
@@ -779,9 +735,9 @@ Future<void> _requestRide(String pickup, String dropoff) async {
       builder: (context) => StatefulBuilder(
         builder: (context, setStateDialog) => Container(
           padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: const Color(0xff090D1A),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
+          decoration: const BoxDecoration(
+            color: Color(0xff090D1A),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -995,8 +951,7 @@ Future<void> _requestRide(String pickup, String dropoff) async {
       return;
     }
 
-    final prefs = SharedPreferences.getInstance();
-    prefs.then((prefs) {
+    SharedPreferences.getInstance().then((prefs) {
       final currentUserId = prefs.getString('user_id');
       if (currentUserId == driverId) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1085,7 +1040,7 @@ Future<void> _requestRide(String pickup, String dropoff) async {
       isScrollControlled: true,
       builder: (context) => Container(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: const Color(0xff090D1A), borderRadius: const BorderRadius.vertical(top: Radius.circular(30))),
+        decoration: const BoxDecoration(color: Color(0xff090D1A), borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1224,15 +1179,13 @@ Future<void> _requestRide(String pickup, String dropoff) async {
 
   void _toggleMapMode() => setState(() => _isDarkMode = !_isDarkMode);
 
-  // 🔥 ودجت الإعلانات المدمج (Carousel)
   Widget _buildAdsCarousel() {
-    // نخفي الإعلان لو مافي إعلانات، أو لو في رحلة شغالة حالياً، أو شاشة سعر مفتوحة
     if (_adsList.isEmpty || _currentRideId != null || _isWaitingForDriverPrice) {
       return const SizedBox.shrink();
     }
 
     return SizedBox(
-      height: 120, // ارتفاع الإعلان
+      height: 120,
       child: PageView.builder(
         controller: _adsPageController,
         onPageChanged: (index) => setState(() => _currentAdIndex = index),
@@ -1313,6 +1266,7 @@ Future<void> _requestRide(String pickup, String dropoff) async {
           Text('${_proposedPrice!.toStringAsFixed(0)} ل.س', style: TextStyle(color: _primaryColor, fontSize: 36, fontWeight: FontWeight.bold, letterSpacing: 1)),
           const SizedBox(height: 15),
 
+          // 🔥 تم التعديل: إخفاء حقل رقم العملية تماماً لو كان المستخدم طالب "كاش"
           if (_paymentMethod == 'wallet') ...[
             TextField(
               controller: _transactionController,
@@ -1338,66 +1292,56 @@ Future<void> _requestRide(String pickup, String dropoff) async {
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
                   ),
-          onPressed: _isProcessingPayment ? null : () async {
-  String txId = '';
-  
-  // ==========================================
-  // 1. الدفع عبر المحفظة العائلية (خصم مباشر من الأب)
-  // ==========================================
-  if (_paymentMethod == 'family_wallet') {
-    if (_familyWalletBalance < _proposedPrice!) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيد العائلة لا يكفي ❌"), backgroundColor: Colors.redAccent));
-      return;
-    }
-    setState(() => _isProcessingPayment = true);
-    
-    // الخصم من رصيد الأب
-    if (_sponsorId != null) {
-      final newBalance = _familyWalletBalance - _proposedPrice!;
-      await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', _sponsorId!);
-    }
-  } 
-  // ==========================================
-  // 2. الدفع عبر المحفظة الشخصية (يطلب شام كاش)
-  // ==========================================
-  else if (_paymentMethod == 'wallet') {
-    txId = _transactionController.text.trim();
-    if (txId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء إدخال رقم العملية أولاً")));
-      return;
-    }
-    if (_walletBalance < _proposedPrice!) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك الشخصي لا يكفي ❌"), backgroundColor: Colors.redAccent));
-      return;
-    }
+                  onPressed: _isProcessingPayment ? null : () async {
+                    String? txId; 
+                    
+                    if (_paymentMethod == 'family_wallet') {
+                      if (_familyWalletBalance < _proposedPrice!) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيد العائلة لا يكفي ❌"), backgroundColor: Colors.redAccent));
+                        return;
+                      }
+                      setState(() => _isProcessingPayment = true);
+                      
+                      if (_sponsorId != null) {
+                        final newBalance = _familyWalletBalance - _proposedPrice!;
+                        await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', _sponsorId!);
+                      }
+                    } 
+                    else if (_paymentMethod == 'wallet') {
+                      txId = _transactionController.text.trim();
+                      if (txId.isEmpty) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("الرجاء إدخال رقم العملية أولاً")));
+                        return;
+                      }
+                      if (_walletBalance < _proposedPrice!) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("رصيدك الشخصي لا يكفي ❌"), backgroundColor: Colors.redAccent));
+                        return;
+                      }
 
-    setState(() => _isProcessingPayment = true);
-    
-    // التحقق من شام كاش
-    final check = await ChamCashService.verifyTransaction(transactionId: txId, expectedAmount: _proposedPrice!);
-    if (!check['success']) {
-      setState(() => _isProcessingPayment = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(check['message']), backgroundColor: Colors.redAccent));
-      return;
-    }
+                      setState(() => _isProcessingPayment = true);
+                      
+                      final check = await ChamCashService.verifyTransaction(transactionId: txId, expectedAmount: _proposedPrice!);
+                      if (!check['success']) {
+                        setState(() => _isProcessingPayment = false);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(check['message']), backgroundColor: Colors.redAccent));
+                        return;
+                      }
 
-    // الخصم من رصيد الراكب
-    final prefs = await SharedPreferences.getInstance();
-    final userId = prefs.getString('user_id');
-    if (userId != null) {
-      final newBalance = _walletBalance - _proposedPrice!;
-      await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
-    }
-  } 
-  // 3. الدفع الكاش (في حال ضفتها مستقبلاً)
-  else {
-    setState(() => _isProcessingPayment = true);
-  }
-  
-  // تأكيد الرحلة وإرسال البيانات
-  await _acceptPrice(_currentRideId!, _proposedPrice!, txId);
-  setState(() => _isProcessingPayment = false);
-},
+                      final prefs = await SharedPreferences.getInstance();
+                      final userId = prefs.getString('user_id');
+                      if (userId != null) {
+                        final newBalance = _walletBalance - _proposedPrice!;
+                        await Supabase.instance.client.from('profiles').update({'balance': newBalance}).eq('id', userId);
+                      }
+                    } 
+                    // 🔥 تم التعديل: في حالة الكاش (cash) يمر الطلب للموافقة مباشرة بدون قيود
+                    else {
+                      setState(() => _isProcessingPayment = true);
+                    }
+                    
+                    await _acceptPrice(_currentRideId!, _proposedPrice!, txId);
+                    if (mounted) setState(() => _isProcessingPayment = false);
+                  },
                   child: _isProcessingPayment
                       ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                       : const Text('موافق وتأكيد الحجز', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -1637,14 +1581,12 @@ Future<void> _requestRide(String pickup, String dropoff) async {
                     scrollDirection: Axis.horizontal,
                     physics: const BouncingScrollPhysics(),
                     children: [
-                      // 👤 إذا كان الوضع "مشوار ركاب" نسيّر الدباب كمركبة نقل سريعة وبأقل سعر
                       if (!_isDeliveryMode) ...[
                         _buildVehicleClassCard('standard', 'تكسي عادي', 'أوفر خيار ويومي', Icons.local_taxi, setStateBottomSheet),
                         _buildVehicleClassCard('vip', 'سيارة VIP', 'راحة وفخامة سينمائية', Icons.directions_car, setStateBottomSheet),
                         _buildVehicleClassCard('family', 'سيارة عائلية', 'تتسع لـ 7 ركاب', Icons.airport_shuttle, setStateBottomSheet),
                         _buildVehicleClassCard('motorcycle', 'مشوار دباب', 'تجاوز الزحمة فوراً', Icons.two_wheeler, setStateBottomSheet),
                       ] 
-                      // 📦 إذا كان الوضع "جيبلي غرض" نغير الفئات لتناسب الشحن والتوصيل
                       else ...[
                         _buildVehicleClassCard('motorcycle', 'توصيل ماتور', 'أسرع خيار للأغراض خفيفة الوزن', Icons.two_wheeler, setStateBottomSheet),
                         _buildVehicleClassCard('standard', 'توصيل تكسي', 'للأغراض الكبيرة والوزن الثقيل', Icons.local_taxi, setStateBottomSheet),
@@ -1711,14 +1653,15 @@ Future<void> _requestRide(String pickup, String dropoff) async {
                 
                 const SizedBox(height: 24),
                 
-               // 🔥 خيارات الدفع الذكية
+                // 🔥 تم التعديل: إضافة خيار (كاش) صريح وواضح
                 Center(
                   child: Wrap(
                     alignment: WrapAlignment.center,
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      _buildPaymentOption('wallet', 'محفظتي', Icons.account_balance_wallet, setStateBottomSheet),
+                      _buildPaymentOption('cash', 'كاش (نقداً)', Icons.money, setStateBottomSheet),
+                      _buildPaymentOption('wallet', 'شام كاش', Icons.account_balance_wallet, setStateBottomSheet),
                       if (_hasFamilySponsor)
                         _buildPaymentOption('family_wallet', 'محفظة العائلة', Icons.family_restroom, setStateBottomSheet),
                     ],
@@ -1777,18 +1720,25 @@ Future<void> _requestRide(String pickup, String dropoff) async {
 
   Widget _buildPaymentOption(String method, String label, IconData icon, StateSetter setStateBottomSheet) {
     final isSelected = _paymentMethod == method;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      decoration: BoxDecoration(
-        color: isSelected ? _primaryColor.withValues(alpha: 0.2) : Colors.transparent,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: isSelected ? _primaryColor : Colors.white24),
+    return GestureDetector(
+      onTap: () {
+        setStateBottomSheet(() {
+          _paymentMethod = method;
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? _primaryColor.withValues(alpha: 0.2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: isSelected ? _primaryColor : Colors.white24),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: isSelected ? _primaryColor : Colors.white70, size: 20),
+          const SizedBox(width: 8),
+          Text(label, style: TextStyle(color: isSelected ? _primaryColor : Colors.white70, fontWeight: FontWeight.bold)),
+        ]),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, color: isSelected ? _primaryColor : Colors.white70, size: 20),
-        const SizedBox(width: 8),
-        Text(label, style: TextStyle(color: isSelected ? _primaryColor : Colors.white70, fontWeight: FontWeight.bold)),
-      ]),
     );
   }
 
@@ -2180,7 +2130,6 @@ Future<void> _requestRide(String pickup, String dropoff) async {
               ],
             ),
           ),
-          // 🔥 زر تحديد الموقع (مرفوع للأعلى قليلاً لتجنب تغطية الإعلانات)
           Positioned(
             bottom: 245, right: 20,
             child: FloatingActionButton(
@@ -2190,7 +2139,6 @@ Future<void> _requestRide(String pickup, String dropoff) async {
             ).animate().scale(delay: 300.ms),
           ),
           
-          // 🔥 مكان ظهور الإعلانات الديناميكية
           if (_currentRideId == null && !_isWaitingForDriverPrice)
             Positioned(
               bottom: 120, 
@@ -2241,7 +2189,7 @@ Future<void> _requestRide(String pickup, String dropoff) async {
     _rideChannel?.unsubscribe();
     _driverLocationChannel?.unsubscribe();
     _pollingTimer?.cancel();
-    _adsTimer?.cancel(); // إيقاف مؤقت الإعلانات
+    _adsTimer?.cancel(); 
     _adsPageController.dispose();
     super.dispose();
   }

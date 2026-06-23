@@ -57,7 +57,6 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     super.initState();
     _initDriverData();
     
-    // استماع لانتهاء المقطع الصوتي لإعادة الأيقونة لـ Play
     _audioPlayer.playerStateStream.listen((state) {
       if (state.processingState == ProcessingState.completed) {
         setState(() {
@@ -104,6 +103,19 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
       case 'motorcycle': return {'name': 'طلب توصيل/دباب', 'icon': Icons.two_wheeler, 'color': Colors.orangeAccent};
       case 'standard':
       default: return {'name': 'تكسي عادي', 'icon': Icons.local_taxi, 'color': _primaryColor};
+    }
+  }
+
+  // 🔥 إضافة الدالة الآمنة لقراءة طريقة الدفع
+  Map<String, dynamic> _getPaymentInfo(String? method) {
+    switch (method) {
+      case 'wallet':
+        return {'text': 'شام كاش 💳 (مدفوع)', 'color': Colors.greenAccent};
+      case 'family_wallet':
+        return {'text': 'محفظة العائلة 👨‍👩‍👧 (مدفوع)', 'color': Colors.tealAccent};
+      case 'cash':
+      default:
+        return {'text': 'دفع كاش 💵 (نقداً)', 'color': Colors.orangeAccent};
     }
   }
 
@@ -235,45 +247,44 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             final driverIdPayload = payload.newRecord['driver_id'];
             final prefs = await SharedPreferences.getInstance();
             final currentDriverId = prefs.getString('user_id');
-if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
-  // 🔥 الحل: جلب بيانات الرحلة كاملة مرة أخرى للتأكد من وجود الرابط والراكب
-  final supabase = Supabase.instance.client;
-  final fullRideData = await supabase
-      .from('rides')
-      .select('*, passenger:passenger_id(full_name, phone_number)')
-      .eq('id', rideId)
-      .maybeSingle();
 
-  if (fullRideData != null) {
-    setState(() {
-      _activeRideId = rideId;
-      _activeRideData = fullRideData; // استخدام البيانات الكاملة بدل الـ payload الناقص
-      _passengerPickupLocation = LatLng(
-        fullRideData['pickup_lat']?.toDouble() ?? _currentPosition.latitude,
-        fullRideData['pickup_lng']?.toDouble() ?? _currentPosition.longitude,
-      );
-    });
-    
-    if (_passengerPickupLocation != null) {
-      _fetchRoute(_currentPosition, _passengerPickupLocation!);
-    }
-    
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('✅ الراكب وافق على السعر! يمكنك التوجه إليه.'), backgroundColor: Colors.green),
-      );
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => DriverRideDetailsScreen(
-            rideId: rideId,
-            rideData: _activeRideData!, // الآن سيمرر البيانات وفيها voice_note_url
-          ),
-        ),
-      );
-    }
-  }
+            if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
+              final supabase = Supabase.instance.client;
+              final fullRideData = await supabase
+                  .from('rides')
+                  .select('*, passenger:passenger_id(full_name, phone_number)')
+                  .eq('id', rideId)
+                  .maybeSingle();
 
+              if (fullRideData != null) {
+                setState(() {
+                  _activeRideId = rideId;
+                  _activeRideData = fullRideData; 
+                  _passengerPickupLocation = LatLng(
+                    fullRideData['pickup_lat']?.toDouble() ?? _currentPosition.latitude,
+                    fullRideData['pickup_lng']?.toDouble() ?? _currentPosition.longitude,
+                  );
+                });
+                
+                if (_passengerPickupLocation != null) {
+                  _fetchRoute(_currentPosition, _passengerPickupLocation!);
+                }
+                
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✅ الراكب وافق على السعر! يمكنك التوجه إليه.'), backgroundColor: Colors.green),
+                  );
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => DriverRideDetailsScreen(
+                        rideId: rideId,
+                        rideData: _activeRideData!, 
+                      ),
+                    ),
+                  );
+                }
+              }
             } else if (newStatus == 'cancelled' || newStatus == 'completed') {
               if (rideId == _activeRideId) {
                 setState(() {
@@ -398,7 +409,6 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
     }
   }
 
-  // 🔥 دالة لتشغيل أو إيقاف الصوت
   Future<void> _toggleAudio(String url) async {
     if (_currentlyPlayingUrl == url && _audioPlayer.playing) {
       await _audioPlayer.pause();
@@ -454,10 +464,12 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                           final phone = passenger?['phone_number'] ?? 'غير متوفر';
                           final pickup = ride['pickup_location'] ?? 'غير محدد';
                           final dropoff = ride['dropoff_location'] ?? 'غير محدد';
-                          final paymentMethod = ride['payment_method'] == 'wallet' ? 'شام كاش' : 'دفع كاش';
+                          
+                          // 🔥 تطبيق الدالة الجديدة هنا
+                          final paymentData = _getPaymentInfo(ride['payment_method']);
                           
                           final notes = ride['notes']?.toString().trim() ?? '';
-                          final voiceUrl = ride['voice_note_url']?.toString(); // 👈 استخراج رابط الصوت
+                          final voiceUrl = ride['voice_note_url']?.toString(); 
                           final classDetails = _getClassDetails(ride['requested_class']);
                           
                           return Container(
@@ -499,8 +511,8 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                                       ),
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                        decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(10)),
-                                        child: Text(paymentMethod, style: TextStyle(color: ride['payment_method'] == 'wallet' ? Colors.greenAccent : Colors.orangeAccent, fontSize: 11, fontWeight: FontWeight.bold)),
+                                        decoration: BoxDecoration(color: paymentData['color'].withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+                                        child: Text(paymentData['text'], style: TextStyle(color: paymentData['color'], fontSize: 11, fontWeight: FontWeight.bold)),
                                       ),
                                     ],
                                   ),
@@ -541,7 +553,6 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                                     ),
                                   ),
 
-                                  // 🔥 عرض مشغل الصوت إذا وجد تسجيل
                                   if (voiceUrl != null && voiceUrl.isNotEmpty)
                                     Container(
                                       margin: const EdgeInsets.only(top: 12),
@@ -556,7 +567,7 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                                           GestureDetector(
                                             onTap: () {
                                               _toggleAudio(voiceUrl);
-                                              setStateSheet((){}); // تحديث واجهة الـ BottomSheet
+                                              setStateSheet((){}); 
                                             },
                                             child: CircleAvatar(
                                               backgroundColor: Colors.greenAccent,
@@ -574,7 +585,6 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                                       ),
                                     ),
 
-                                  // عرض الملاحظات النصية
                                   if (notes.isNotEmpty)
                                     Container(
                                       margin: const EdgeInsets.only(top: 12),
@@ -680,6 +690,9 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
     final tileLayer = _isDarkMode
         ? 'https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png'
         : 'https://{s}.basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}{r}.png';
+
+    // 🔥 استخراج بيانات الدفع للرحلة النشطة
+    final activePaymentInfo = _getPaymentInfo(_activeRideData?['payment_method']);
 
     return Scaffold(
       key: _scaffoldKey,
@@ -861,12 +874,19 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
                     children: [
                       const Icon(Icons.navigation, color: Colors.greenAccent, size: 40),
                       const SizedBox(width: 12),
-                      const Expanded(
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('أنت في طريقك للراكب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                            Text("اضغط هنا لعرض تفاصيل الرحلة", style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            const Text('أنت في طريقك للراكب', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 2),
+                            // 🔥 تمييز نوع الدفع في الشريط السفلي مباشرة
+                            Row(
+                              children: [
+                                const Text("الحساب: ", style: TextStyle(color: Colors.white70, fontSize: 11)),
+                                Text(activePaymentInfo['text'], style: TextStyle(color: activePaymentInfo['color'], fontSize: 11, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -885,7 +905,7 @@ if (newStatus == 'accepted' && driverIdPayload == currentDriverId) {
   void dispose() {
     _ridesChannel?.unsubscribe();
     _locationSubscription?.cancel();
-    _audioPlayer.dispose(); // 🔥 إغلاق مشغل الصوت لتفريغ الذاكرة
+    _audioPlayer.dispose(); 
     super.dispose();
   }
 }
